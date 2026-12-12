@@ -1,6 +1,7 @@
-from app.core.config import Settings
 import pytest
 from pydantic import ValidationError
+
+from app.core.config import Settings
 
 
 def test_debug_string_conversion():

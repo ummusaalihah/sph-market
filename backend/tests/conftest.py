@@ -39,7 +39,9 @@ class RequiredPayload(BaseModel):
 @pytest_asyncio.fixture
 async def test_app():
     app = create_app(
-        Settings(database_url="", test_database_url="", _env_file=None),
+        Settings(  # pyright: ignore[reportCallIssue]
+            database_url="", test_database_url="", _env_file=None
+        ),
         database_engine=NoopEngine(),
     )
 

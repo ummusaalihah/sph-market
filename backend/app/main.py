@@ -1,6 +1,7 @@
 import logging
 import time
 from contextlib import asynccontextmanager
+from typing import Protocol
 from uuid import uuid4
 
 from fastapi import FastAPI
@@ -21,10 +22,14 @@ from app.core.exceptions import (
     ResourceNotFoundError,
 )
 from app.core.logging import configure_logging
-from app.db.session import engine
+from app.db.session import create_engine, create_session_factory
 from app.health import health_router
 
 logger = logging.getLogger(__name__)
+
+
+class DisposableEngine(Protocol):
+    async def dispose(self) -> None: ...
 
 
 def error_response(
@@ -85,13 +90,22 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if app.state.db_engine is None:
+        app.state.db_engine = create_engine(app.state.settings)
+    if app.state.injected_engine is None:
+        app.state.session_factory = create_session_factory(app.state.db_engine)
     try:
         yield
     finally:
         await app.state.db_engine.dispose()
+        app.state.db_engine = None
+        app.state.session_factory = None
 
 
-def create_app(config: Settings = settings, database_engine=engine) -> FastAPI:
+def create_app(
+    config: Settings = settings,
+    database_engine: DisposableEngine | None = None,
+) -> FastAPI:
     configure_logging()
     app = FastAPI(
         title=config.app_name,
@@ -105,6 +119,7 @@ def create_app(config: Settings = settings, database_engine=engine) -> FastAPI:
 
     app.state.settings = config
     app.state.db_engine = database_engine
+    app.state.injected_engine = database_engine
     app.add_middleware(RequestContextMiddleware)
 
     @app.exception_handler(ApplicationError)
