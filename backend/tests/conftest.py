@@ -2,6 +2,8 @@ from collections.abc import AsyncIterator
 
 import pytest
 import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from pydantic import BaseModel
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -12,10 +14,73 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings, settings
+from app.core.exceptions import (
+    ConflictError,
+    PermissionDeniedError,
+    ResourceNotFoundError,
+)
+from app.db.session import get_db
+from app.main import create_app
 
 EXPECTED_TEST_DATABASE = "smh_market_test"
 EXPECTED_TEST_USER = "smh_market_test_user"
 TRANSACTION_TEST_TABLE = "_test_transaction_records"
+
+
+class NoopEngine:
+    async def dispose(self) -> None:
+        return None
+
+
+class RequiredPayload(BaseModel):
+    value: int
+
+
+@pytest_asyncio.fixture
+async def test_app():
+    app = create_app(
+        Settings(database_url="", test_database_url="", _env_file=None),
+        database_engine=NoopEngine(),
+    )
+
+    async def forbidden_db():
+        raise AssertionError("API test attempted database access")
+
+    app.dependency_overrides[get_db] = forbidden_db
+
+    @app.get("/test/not-found")
+    async def not_found():
+        raise ResourceNotFoundError()
+
+    @app.get("/test/conflict")
+    async def conflict():
+        raise ConflictError()
+
+    @app.get("/test/denied")
+    async def denied():
+        raise PermissionDeniedError()
+
+    @app.get("/test/unexpected")
+    async def unexpected():
+        raise RuntimeError("secret internal detail")
+
+    @app.post("/test/validation")
+    async def validation(payload: RequiredPayload):
+        return payload
+
+    return app
+
+
+@pytest_asyncio.fixture
+async def client(test_app):
+    async with (
+        test_app.router.lifespan_context(test_app),
+        AsyncClient(
+            transport=ASGITransport(app=test_app, raise_app_exceptions=False),
+            base_url="http://testserver",
+        ) as async_client,
+    ):
+        yield async_client
 
 
 def get_test_database_url(config: Settings = settings) -> str:
@@ -38,9 +103,7 @@ def get_test_database_url(config: Settings = settings) -> str:
             "TEST_DATABASE_URL must point to the smh_market_test database."
         )
     if url.username != EXPECTED_TEST_USER:
-        raise RuntimeError(
-            "TEST_DATABASE_URL must use the smh_market_test_user role."
-        )
+        raise RuntimeError("TEST_DATABASE_URL must use the smh_market_test_user role.")
 
     return database_url
 
@@ -53,15 +116,15 @@ def test_database_url() -> str:
 @pytest_asyncio.fixture(scope="function")
 async def db_engine(test_database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(
-    test_database_url,
-    pool_pre_ping=True,
-    poolclass=NullPool,
-    connect_args={
-        "server_settings": {
-            "lock_timeout": "5000",
-            "statement_timeout": "10000",
-        }
-    },
+        test_database_url,
+        pool_pre_ping=True,
+        poolclass=NullPool,
+        connect_args={
+            "server_settings": {
+                "lock_timeout": "5000",
+                "statement_timeout": "10000",
+            }
+        },
     )
     try:
         async with engine.connect() as connection:
