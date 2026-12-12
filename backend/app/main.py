@@ -4,11 +4,15 @@ from fastapi import FastAPI
 
 from app.api import api_router
 from app.core.config import Settings, settings
+from app.db.session import engine
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield
+    try:
+        yield
+    finally:
+        await engine.dispose()
 
 
 def create_app(config: Settings = settings) -> FastAPI:

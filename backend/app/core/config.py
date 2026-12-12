@@ -9,7 +9,6 @@ class Settings(BaseSettings):
     app_env: Literal["development", "testing", "production"] = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
-    database_url: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -17,6 +16,9 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    database_url: str = ""
+    test_database_url: str = ""
 
 
 settings = Settings()
