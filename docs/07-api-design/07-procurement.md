@@ -1,0 +1,67 @@
+# 07. Procurement API
+
+Version 0.1 · 2026-12-11 · Reviewed in conversation; consolidated
+
+[Master API reference](README.md)
+
+## Purpose
+
+Manage deadline-based batches and independent MOQ campaigns.
+
+All paths below are relative to `/api/v1`. See the master reference for common conventions and error responses.
+
+## Endpoints
+
+| Method | Path | Access / permission | Success | Request → response / purpose |
+|---|---|---|---|---|
+| GET | `/admin/batches` | Staff: batches.read | 200 | Filters → batches |
+| GET | `/admin/batches/{id}` | Staff: batches.read | 200 | Batch detail and summary |
+| POST | `/admin/batches` | Staff: batches.create | 201 | name, reference, shipping_method, closes_at, estimated_arrival_at → draft |
+| PATCH | `/admin/batches/{id}` | Staff: batches.update | 200 | Allowed metadata and timing fields |
+| POST | `/admin/batches/{id}/open` | Staff: batches.open | 200 | Open draft |
+| POST | `/admin/batches/{id}/close` | Staff: batches.close | 200 | Finalize expired batch only |
+| POST | `/admin/batches/{id}/procure` | Staff: batches.procure | 200 | Confirm actual purchase |
+| POST | `/admin/batches/{id}/ship` | Staff: batches.ship | 200 | Confirm shipment |
+| POST | `/admin/batches/{id}/arrive` | Staff: batches.arrive | 200 | Confirm arrival |
+| POST | `/admin/batches/{id}/cancel` | Owner: batches.cancel | 200 | reason → cancel under policy |
+| GET | `/admin/batches/{id}/orders` | Staff: batches.read | 200 | Associated orders |
+| GET | `/admin/batches/{id}/items` | Staff: batches.read | 200 | Aggregate eligible quantities by variant |
+| GET | `/admin/moq-campaigns` | Staff: moq_campaigns.read | 200 | List campaigns |
+| GET | `/admin/moq-campaigns/{id}` | Staff: moq_campaigns.read | 200 | Details and progress |
+| POST | `/admin/moq-campaigns` | Staff: moq_campaigns.manage | 201 | batch_id, name, terms, min_quantity |
+| PATCH | `/admin/moq-campaigns/{id}` | Staff: moq_campaigns.manage | 200 | Allowed campaign updates |
+| POST | `/admin/moq-campaigns/{id}/open` | Staff: moq_campaigns.manage | 200 | Open campaign |
+| POST | `/admin/moq-campaigns/{id}/cancel` | Owner: moq_campaigns.cancel | 200 | reason → cancel |
+| GET | `/admin/moq-campaigns/{id}/orders` | Staff: moq_campaigns.read | 200 | Participating orders |
+
+## Business rules
+
+- No batch maximum capacity; deadlines block new commitments even before closure job runs.
+- MOQ inherits batch expiration; eligible deposit-paid quantities count; minimum is not a maximum.
+- Finalize campaigns independently within batch closure transaction; failed campaigns offer refund or rollover.
+- Procurement list includes eligible orders and unallocated incoming stock, without duplicate commitments.
+- Arrival does not establish full payment or automatically receipt unallocated stock.
+
+## Illustrative journey
+
+```mermaid
+flowchart TD
+A[POST batch and campaigns] --> B[Open batch and campaigns]
+B --> C[Accept eligible customer commitments]
+C --> D[Batch deadline]
+D --> E[Scheduled close or POST close]
+E --> F{MOQ threshold met?}
+F -->|Yes| G[Finalize eligible procurement]
+F -->|No| H[Refund or rollover]
+G --> I[POST procure]
+I --> J[POST ship]
+J --> K[POST arrive]
+```
+
+## Database dependencies
+
+procurement_batches, moq_campaigns, purchase_offers, orders, order_items, incoming_stock, payments, audit_logs, notifications
+
+## Design notes / acceptance checks
+
+Supplier shortages, variant pooling and late payments at expiration remain unresolved. Restrict commercial changes after commitments; do not silently change customer terms.
