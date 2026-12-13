@@ -2,13 +2,17 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+import app.db.models  # noqa: F401
 from app.core.config import settings
 from app.db.base import Base
-
+from app.db.migration_config import (
+    resolve_database_url,
+    validate_test_database_identity,
+)
 
 config = context.config
 
@@ -18,18 +22,23 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
-def get_database_url() -> str:
-    if not settings.database_url:
-        raise RuntimeError(
-            "DATABASE_URL is not configured."
-        )
+def get_migration_mode() -> str:
+    return context.get_x_argument(as_dictionary=True).get("mode", "normal")
 
-    return settings.database_url
+
+def get_database_url(mode: str | None = None) -> str:
+    return resolve_database_url(settings, mode or get_migration_mode())
 
 
 def run_migrations_offline() -> None:
+    mode = get_migration_mode()
+    if mode == "test":
+        raise RuntimeError(
+            "Test migrations require online mode for database identity verification."
+        )
+
     context.configure(
-        url=get_database_url(),
+        url=get_database_url(mode),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -50,13 +59,21 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
+    mode = get_migration_mode()
     connectable = create_async_engine(
-        get_database_url(),
+        get_database_url(mode),
         poolclass=pool.NullPool,
     )
 
     try:
         async with connectable.connect() as connection:
+            if mode == "test":
+                result = await connection.execute(
+                    text("SELECT current_database(), current_user")
+                )
+                database, user = result.one()
+                validate_test_database_identity(database, user)
+                await connection.rollback()
             await connection.run_sync(do_run_migrations)
     finally:
         await connectable.dispose()
