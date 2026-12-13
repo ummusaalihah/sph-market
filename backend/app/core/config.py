@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     refresh_cookie_secure: bool | None = None
     quote_rate_limit_per_minute: int = Field(default=30, gt=0)
     tracking_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
+    payment_provider: Literal["mock", "paystack"] = "mock"
+    paystack_secret_key: str = ""
+    paystack_webhook_secrets: list[str] = []
+    paystack_allow_legacy_signature: bool = False
+    payment_initialize_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
+    payment_verify_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
 
 
 settings = Settings()

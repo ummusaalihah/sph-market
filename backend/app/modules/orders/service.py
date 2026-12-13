@@ -389,12 +389,18 @@ async def release_expired_unpaid(
     ).all()
     count = 0
     payment_table_exists = await session.scalar(text("SELECT to_regclass('payments')"))
+    inbox_table_exists = await session.scalar(text("SELECT to_regclass('payment_webhook_inbox')"))
     for order in orders:
         if payment_table_exists and await session.scalar(
-            text("SELECT 1 FROM payments WHERE order_id = :order_id LIMIT 1"),
+            text("SELECT 1 FROM payments WHERE order_id = :order_id AND (status IN ('pending','successful') OR requires_review) LIMIT 1"),
             {"order_id": order.id},
         ):
             # Any initialized attempt requires M5 provider reconciliation.
+            continue
+        if payment_table_exists and inbox_table_exists and await session.scalar(
+            text("SELECT 1 FROM payment_webhook_inbox w JOIN payments p ON p.reference = w.reference WHERE p.order_id = :order_id AND w.status IN ('pending','processing','retry') LIMIT 1"),
+            {"order_id": order.id},
+        ):
             continue
         items = (
             await session.scalars(

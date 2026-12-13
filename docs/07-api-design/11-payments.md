@@ -1,6 +1,6 @@
 # 11. Payments API
 
-Version 0.1 · 2026-12-11 · Proposed; not yet reviewed with owner
+Version 0.2 · 2026-12-13 · Approved for M5 by owner
 
 [Master API reference](README.md)
 
@@ -53,4 +53,4 @@ orders, order_items, payments, product_variants, refunds, order_rollovers, audit
 
 ## Design notes / acceptance checks
 
-Payment initialization idempotency persistence must be finalized (existing unique reference or explicit additional mechanism). Provider verification API behavior, exact reconciliation actions and late batch payments require testing. Financial reports stay owner-only.
+M5 approval: one independent provider checkout per order; compatible installments and multiple resolved attempts may share an order. The unique `(order_id, idempotency_key)` payment initialization record stores the request fingerprint and result. Pending or uncertain attempts reconcile before another attempt. Owner reconciliation permits provider re-verification and recording review acknowledgement only; it cannot create credit without verified provider evidence. Actual received amount, currency, and reconciliation reason remain recorded. Guest initialization and verification have independent atomic database-backed IP limits, initially 10 attempts per 15 minutes each; exceeded limits return 429 with `Retry-After`. Rate-limit records contain no raw customer credentials and expired records are cleaned. Production requires explicit Paystack selection and valid credentials; local and automated tests default to mock. Paystack failure never falls back to mock. The `payments.read` and `payments.verify` permissions belong to owner and worker; `payments.reconcile` belongs to owner only. Financial reports stay owner-only.

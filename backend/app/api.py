@@ -8,6 +8,8 @@ from app.modules.identity.router import users_router
 from app.modules.inventory.router import router as inventory_router
 from app.modules.offers.router import router as offers_router
 from app.modules.orders.router import router as orders_router
+from app.modules.payments.router import router as payments_router
+from app.modules.payments.webhook_router import router as webhook_router
 from app.modules.pricing.router import router as pricing_router
 from app.modules.procurement.router import router as procurement_router
 from app.modules.settings.router import router as settings_router
@@ -22,5 +24,7 @@ api_router.include_router(settings_router)
 api_router.include_router(inventory_router)
 api_router.include_router(offers_router)
 api_router.include_router(orders_router)
+api_router.include_router(webhook_router)
+api_router.include_router(payments_router)
 api_router.include_router(pricing_router)
 api_router.include_router(procurement_router)

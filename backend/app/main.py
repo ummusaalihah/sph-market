@@ -9,6 +9,7 @@ from app.core.middleware import RequestContextMiddleware
 from app.db.session import create_engine, create_session_factory
 from app.health import health_router
 from app.lifespan import DisposableEngine, make_lifespan
+from app.modules.payments.provider import MockPaymentProvider
 
 
 def create_app(
@@ -29,6 +30,7 @@ def create_app(
     app.state.settings = config
     app.state.db_engine = database_engine
     app.state.injected_engine = database_engine
+    app.state.payment_provider = MockPaymentProvider() if config.payment_provider == "mock" and config.app_env != "production" else None
     app.add_middleware(RequestContextMiddleware)
 
     register_exception_handlers(app)

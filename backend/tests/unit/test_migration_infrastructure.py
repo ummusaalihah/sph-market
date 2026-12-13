@@ -31,6 +31,9 @@ EXPECTED_TABLES = {
     "orders",
     "order_items",
     "public_rate_limits",
+    "payments",
+    "payment_initializations",
+    "payment_webhook_inbox",
 }
 BACKEND_ROOT = Path(__file__).parents[2]
 

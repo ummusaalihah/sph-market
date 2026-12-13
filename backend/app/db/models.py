@@ -5,6 +5,7 @@ from app.modules.identity.models import Permission, RefreshToken, Role, User
 from app.modules.inventory.models import IncomingStock
 from app.modules.offers.models import PurchaseOffer
 from app.modules.orders.models import CheckoutRequest, Order, OrderItem, PublicRateLimit
+from app.modules.payments.models import Payment, PaymentInitialization, WebhookInbox
 from app.modules.pricing.models import CurrencySettings, ExchangeRate
 from app.modules.procurement.models import MoqCampaign, ProcurementBatch
 from app.modules.settings.models import BusinessSettings
@@ -21,6 +22,8 @@ __all__ = [
     "MoqCampaign",
     "Order",
     "OrderItem",
+    "Payment",
+    "PaymentInitialization",
     "Permission",
     "ProcurementBatch",
     "Product",
@@ -31,4 +34,5 @@ __all__ = [
     "RefreshToken",
     "Role",
     "User",
+    "WebhookInbox",
 ]

@@ -4,7 +4,7 @@ Version 0.1 · 2026-12-11 · Logical REST API specification
 
 ## Scope and status
 
-This directory consolidates the seven modules reviewed in conversation. Pricing (module 08) was approved for M3. Checkout and Orders (modules 09–10) were approved for M4 on 2026-12-13, including independent payment checkouts and database-backed public rate limits. Modules 11–18 remain proposed. Database Design V0.3 and Authentication API V0.1 are the baseline, with M4's durable checkout request and rate-limit counters added for the approved workflow. Later modules require review before being treated as approved contracts. Earlier planning documents contain superseded rules; V0.3 and the latest walkthrough take precedence.
+This directory consolidates the seven modules reviewed in conversation. Pricing (module 08) was approved for M3. Checkout and Orders (modules 09–10) were approved for M4 on 2026-12-13. Payments (module 11) and the payment portion of Webhooks (module 18) were approved for M5 on 2026-12-13. Modules 12–17 and nonpayment portions of module 18 remain proposed. Database Design V0.3 and Authentication API V0.1 are the baseline, with approved M4 and M5 persistence additions. Earlier planning documents contain superseded rules; V0.3 and the latest walkthrough take precedence.
 
 ## Common conventions
 
@@ -53,14 +53,14 @@ Successful responses use the resource or documented result directly; 204 has no 
 | 08 | [Pricing](08-pricing.md) | Approved for M3 | 10 |
 | 09 | [Checkout](09-checkout.md) | Approved for M4 | 2 |
 | 10 | [Orders](10-orders.md) | Approved for M4; staged by milestone | 10 |
-| 11 | [Payments](11-payments.md) | Proposed | 6 |
+| 11 | [Payments](11-payments.md) | Approved for M5 | 6 |
 | 12 | [Refunds](12-refunds.md) | Proposed | 8 |
 | 13 | [MOQ rollovers](13-rollovers.md) | Proposed | 8 |
 | 14 | [Notifications](14-notifications.md) | Proposed | 4 |
 | 15 | [Dashboard and reporting](15-dashboard.md) | Proposed | 6 |
 | 16 | [Business settings](16-settings.md) | Proposed | 3 |
 | 17 | [Audit](17-audit.md) | Proposed | 2 |
-| 18 | [Webhooks](18-webhooks.md) | Proposed | 3 |
+| 18 | [Webhooks](18-webhooks.md) | Payment portion approved for M5 | 3 |
 | | **Total** | | **132** |
 
 ## Overall business journey
@@ -328,7 +328,7 @@ Scheduled FX refresh, batch deadline finalization, quote expiry/reconciliation, 
 - Quote representation, payment initialization idempotency storage, stock receipt semantics, publication readiness for draft offers, bulk update behavior, staff password onboarding and owner recovery need final contracts.
 - Provider capabilities/signatures/refund behavior, WhatsApp eligibility and templates require verification and integration tests. Inbound messaging is deferred.
 - M3 pricing permissions were approved with module 08. M4 customer and order permissions were approved with modules 09–10. Proposed permissions in modules 11–18 still require review before implementation.
-- No new tables are introduced by this directory. Some proposed contracts may require schema amendments or constraints after testing. Database V0.3 is not a migration.
+- M4 adds durable checkout and public rate-limit records; M5 adds payment initialization and webhook inbox records. Database V0.3 is not a migration.
 
 ## Review and testing
 

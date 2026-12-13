@@ -1,6 +1,6 @@
 # 18. Webhooks API
 
-Version 0.1 · 2026-12-11 · Proposed; not yet reviewed with owner
+Version 0.2 · 2026-12-13 · Payments scope approved for M5 by owner; WhatsApp and refunds remain proposed
 
 [Master API reference](README.md)
 
@@ -49,4 +49,4 @@ payments, refunds, refund_transactions, orders, order_items, notifications, audi
 
 ## Design notes / acceptance checks
 
-Provider-specific event names, signature formats, retry expectations and durable unknown-event handling require integration verification. No webhook inbox table added by this proposal; inbound message deduplication deferred.
+M5 approval adds a durable payment webhook inbox. Persist authenticated events before acknowledgement; retries and concurrent processing must not duplicate financial effects. Prefer `Paystack-Signature` when present: verify HMAC-SHA512 of the timestamp, a period, and the original raw body with the dedicated webhook signing secret; allow multiple v1 signatures and rotated secrets, compare in constant time, and enforce ±300 seconds. Reject malformed, expired, or invalid modern signatures without legacy fallback. Accept legacy `x-paystack-signature` only when the modern header is absent, legacy verification is explicitly enabled, and a secret key is configured. Independently verify transactions with Paystack before applying any money. The M5 endpoint covers payment events; refund and WhatsApp event handling remain outside this milestone.
