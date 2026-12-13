@@ -4,7 +4,7 @@ Version 0.1 · 2026-12-11 · Logical REST API specification
 
 ## Scope and status
 
-This directory consolidates the seven modules reviewed in conversation. Pricing (module 08) was subsequently approved for M3 implementation; modules 09–18 remain proposed. Database Design V0.3 (25 tables) and Authentication API V0.1 are the baseline. Later modules require review before being treated as approved contracts. Earlier planning documents contain superseded rules; V0.3 and the latest walkthrough take precedence.
+This directory consolidates the seven modules reviewed in conversation. Pricing (module 08) was approved for M3. Checkout and Orders (modules 09–10) were approved for M4 on 2026-12-13, including independent payment checkouts and database-backed public rate limits. Modules 11–18 remain proposed. Database Design V0.3 and Authentication API V0.1 are the baseline, with M4's durable checkout request and rate-limit counters added for the approved workflow. Later modules require review before being treated as approved contracts. Earlier planning documents contain superseded rules; V0.3 and the latest walkthrough take precedence.
 
 ## Common conventions
 
@@ -51,8 +51,8 @@ Successful responses use the resource or documented result directly; 204 has no 
 | 06 | [Inventory](06-inventory.md) | Reviewed | 8 |
 | 07 | [Procurement](07-procurement.md) | Reviewed | 19 |
 | 08 | [Pricing](08-pricing.md) | Approved for M3 | 10 |
-| 09 | [Checkout](09-checkout.md) | Proposed | 2 |
-| 10 | [Orders](10-orders.md) | Proposed | 10 |
+| 09 | [Checkout](09-checkout.md) | Approved for M4 | 2 |
+| 10 | [Orders](10-orders.md) | Approved for M4; staged by milestone | 10 |
 | 11 | [Payments](11-payments.md) | Proposed | 6 |
 | 12 | [Refunds](12-refunds.md) | Proposed | 8 |
 | 13 | [MOQ rollovers](13-rollovers.md) | Proposed | 8 |
@@ -327,7 +327,7 @@ Scheduled FX refresh, batch deadline finalization, quote expiry/reconciliation, 
 - MOQ pooling across variants, supplier shortages, business-initiated cancellation refunds and late payment at batch expiry remain unresolved. Do not guess these policies in production.
 - Quote representation, payment initialization idempotency storage, stock receipt semantics, publication readiness for draft offers, bulk update behavior, staff password onboarding and owner recovery need final contracts.
 - Provider capabilities/signatures/refund behavior, WhatsApp eligibility and templates require verification and integration tests. Inbound messaging is deferred.
-- M3 pricing permissions were approved with module 08. Proposed permission names and worker/owner assignments in modules 09–18 still require review before implementation.
+- M3 pricing permissions were approved with module 08. M4 customer and order permissions were approved with modules 09–10. Proposed permissions in modules 11–18 still require review before implementation.
 - No new tables are introduced by this directory. Some proposed contracts may require schema amendments or constraints after testing. Database V0.3 is not a migration.
 
 ## Review and testing

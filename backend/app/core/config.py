@@ -1,5 +1,6 @@
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,6 +28,8 @@ class Settings(BaseSettings):
     trusted_origins: list[str] = []
     refresh_cookie_name: str = "smh_refresh_token"
     refresh_cookie_secure: bool | None = None
+    quote_rate_limit_per_minute: int = Field(default=30, gt=0)
+    tracking_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
 
 
 settings = Settings()

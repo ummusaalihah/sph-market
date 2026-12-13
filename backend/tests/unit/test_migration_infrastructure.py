@@ -27,6 +27,10 @@ EXPECTED_TABLES = {
     "moq_campaigns",
     "incoming_stock",
     "purchase_offers",
+    "checkout_requests",
+    "orders",
+    "order_items",
+    "public_rate_limits",
 }
 BACKEND_ROOT = Path(__file__).parents[2]
 

@@ -1,6 +1,6 @@
 # 10. Orders API
 
-Version 0.1 · 2026-12-11 · Proposed; not yet reviewed with owner
+Version 0.1 · 2026-12-13 · Approved for M4 by owner; later lifecycle operations remain for M5/M6
 
 [Master API reference](README.md)
 
@@ -58,4 +58,8 @@ orders, order_items, customers, payments, refunds, order_rollovers, product_vari
 
 ## Design notes / acceptance checks
 
-Customer cancellation remains privately requested, not self-service, based on earlier business rules; guest track uses POST to avoid sensitive query strings. Assisted order creation, fulfilment changes and bulk result semantics proposed. Business-initiated refund policy unresolved.
+Customer cancellation remains privately requested, not self-service, based on earlier business rules; guest track uses POST to avoid sensitive query strings. M4 implements assisted order creation and administrative retrieval. Payment, fulfilment, cancellation, and bulk status transitions are assigned to later milestones. Business-initiated refund policy remains unresolved.
+
+Owner-approved public tracking limit: 10 attempts per 15 minutes per IP by default, configurable. The database counter is incremented atomically and returns 429 with `Retry-After` when exceeded. Invalid reference or phone combinations return the same generic 404. Tracking rate-limit records contain no raw credentials.
+
+M4 permissions granted to worker and owner: `customers.read`, `customers.update`, `customers.orders.read`, `orders.read`, `orders.create`, `orders.update`, and `orders.fulfil`. `orders.cancel.paid` is owner-only. Permissions are provisioned idempotently for existing roles. M4 routes enforce the permissions they use; later milestone routes must enforce the remaining grants when implemented.

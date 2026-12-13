@@ -1,6 +1,6 @@
 # 09. Checkout API
 
-Version 0.1 · 2026-12-11 · Proposed; not yet reviewed with owner
+Version 0.1 · 2026-12-13 · Approved for M4 by owner
 
 [Master API reference](README.md)
 
@@ -48,4 +48,8 @@ customers, purchase_offers, product_variants, procurement_batches, moq_campaigns
 
 ## Design notes / acceptance checks
 
-Proposed signed short-lived quote or server revalidation with canonical fingerprint; no extra quote table. Cross-group checkout idempotency and legitimate duplicate warning require design/testing. Independent payment per order is a proposed default.
+M4 uses signed short-lived quotes and server revalidation; no quote table. Quote requests contain `items: [{offer_id, quantity}]` and `fulfilment_method: pickup|delivery`. The response contains grouped prices, a `quote_token`, and `expires_at`. Order submission contains that token, `selected_groups`, customer contact, and an idempotency key. Each selected group becomes an independent order and will use its own payment checkout in M5. Repeating the same submission returns the original result; changed payload with the same key is rejected. A durable checkout request record groups multiple order references under one key.
+
+Owner-approved public quote rate limit: 30 requests per minute per IP by default, configurable. The database counter is incremented atomically and returns 429 with `Retry-After` when exceeded. Expired counters are removable. Rate-limit records contain no raw customer credentials.
+
+The configured `JWT_SECRET` signs quotes and must contain at least 32 bytes. M4 housekeeping checks pending orders every minute and releases stock only when no payment attempt exists; any initialized attempt is left for M5 reconciliation. Rate-limit counter cleanup runs in the same task.

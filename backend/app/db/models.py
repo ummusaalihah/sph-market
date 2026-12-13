@@ -4,6 +4,7 @@ from app.modules.customers.models import Customer
 from app.modules.identity.models import Permission, RefreshToken, Role, User
 from app.modules.inventory.models import IncomingStock
 from app.modules.offers.models import PurchaseOffer
+from app.modules.orders.models import CheckoutRequest, Order, OrderItem, PublicRateLimit
 from app.modules.pricing.models import CurrencySettings, ExchangeRate
 from app.modules.procurement.models import MoqCampaign, ProcurementBatch
 from app.modules.settings.models import BusinessSettings
@@ -12,16 +13,20 @@ __all__ = [
     "AuditLog",
     "BusinessSettings",
     "Category",
+    "CheckoutRequest",
     "CurrencySettings",
     "Customer",
     "ExchangeRate",
     "IncomingStock",
     "MoqCampaign",
+    "Order",
+    "OrderItem",
     "Permission",
     "ProcurementBatch",
     "Product",
     "ProductImage",
     "ProductVariant",
+    "PublicRateLimit",
     "PurchaseOffer",
     "RefreshToken",
     "Role",

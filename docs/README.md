@@ -15,7 +15,7 @@
 ## Precedence and known issues
 - These numbered documents are preserved exactly as uploaded. The earlier reconstructed summaries have been excluded.
 - The later implementation plan explicitly selects asynchronous execution (FastAPI, AsyncSession, asyncpg, httpx, asyncio). This supersedes the older architecture section 39 item that leaves synchronous versus asynchronous execution undecided.
-- API modules 09–18 remain proposed. Module 08 Pricing was approved for M3 implementation with the decisions recorded in its specification.
+- API modules 09–10 were approved for M4 on 2026-12-13, including independent payment checkouts and database-backed public rate limits. Modules 11–18 remain proposed. Module 08 Pricing was approved for M3 implementation with the decisions recorded in its specification.
 - Resolve conflicts between specifications with the human owner before implementing the affected task. Do not silently invent financial or procurement policy. Consult outstanding decisions in the database design, architecture and implementation plan.
 - The implementation plan's original filename contains a spelling error (`09-imlementation-plan.md`); it is intentionally retained to preserve paths.
 - Render deployment is an optional deployment approach discussed later; it is not an approved replacement for the Docker Compose baseline. Decide hosting during M9.
