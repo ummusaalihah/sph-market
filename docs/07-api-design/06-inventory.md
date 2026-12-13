@@ -53,3 +53,7 @@ product_variants, incoming_stock, procurement_batches, order_items, orders, audi
 ## Design notes / acceptance checks
 
 Static incoming route must be registered ahead of dynamic variant route. Cumulative receipt contract is proposed to support idempotency without a stock movements table.
+
+## M3 implementation decision (owner-approved)
+
+The MVP uses structured audit records as its stock movement history. Adjustments and cumulative receipts record quantities before and after, the applied difference, reason where applicable, and actor. Stock mutations lock the relevant PostgreSQL rows. A repeated cumulative receipt applies a zero difference and cannot add stock twice. No dedicated movement ledger is introduced.

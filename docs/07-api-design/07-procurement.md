@@ -65,3 +65,5 @@ procurement_batches, moq_campaigns, purchase_offers, orders, order_items, incomi
 ## Design notes / acceptance checks
 
 Supplier shortages, variant pooling and late payments at expiration remain unresolved. Restrict commercial changes after commitments; do not silently change customer terms.
+
+M3 implementation boundary: an expired batch with an open MOQ campaign cannot be finalized until payment-based eligible order quantities are available in the later purchasing/payment milestones. M3 does not assume an open campaign failed merely because its qualifying orders are not yet represented. Draft campaigns may be cancelled when the parent batch closes.

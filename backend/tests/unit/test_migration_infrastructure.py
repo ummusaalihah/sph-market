@@ -16,13 +16,23 @@ EXPECTED_TABLES = {
     "refresh_tokens",
     "customers",
     "audit_logs",
+    "categories",
+    "products",
+    "product_variants",
+    "product_images",
+    "business_settings",
+    "currency_settings",
+    "exchange_rates",
+    "procurement_batches",
+    "moq_campaigns",
+    "incoming_stock",
+    "purchase_offers",
 }
 BACKEND_ROOT = Path(__file__).parents[2]
 
 
 def test_central_model_registration_contains_all_expected_tables() -> None:
     import app.db.models  # noqa: F401
-
     from app.db.base import Base
 
     assert set(Base.metadata.tables) == EXPECTED_TABLES
@@ -33,7 +43,6 @@ def test_central_model_registration_contains_all_expected_tables() -> None:
 
 def test_central_model_registration_resolves_all_foreign_keys() -> None:
     import app.db.models  # noqa: F401
-
     from app.db.base import Base
 
     for table in Base.metadata.tables.values():

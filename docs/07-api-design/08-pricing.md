@@ -1,6 +1,6 @@
 # 08. Pricing API
 
-Version 0.1 · 2026-12-11 · Proposed; not yet reviewed with owner
+Version 0.1 · 2026-12-11 · Owner-approved for M3 implementation
 
 [Master API reference](README.md)
 
@@ -58,3 +58,7 @@ exchange_rates, currency_settings, business_settings, purchase_offers, audit_log
 ## Design notes / acceptance checks
 
 FX provider, freshness policy for pending prices, approval fingerprint and exact calculation inputs need implementation validation. No separate price revision table proposed.
+
+## M3 implementation decision (owner-approved)
+
+The proposed Pricing API endpoints are approved for M3. Pending proposals carry a deterministic SHA-256 fingerprint over a canonical, sorted snapshot of all price-affecting offer inputs, applicable business settings, exchange-rate identity/value/time/mode, and calculated price. Approval locks the offer and revalidates current inputs and automatic FX freshness in the same transaction; changed inputs require recalculation. Money uses Decimal and explicit NGN minor-unit rounding. Structured audit records preserve prior and new prices, calculation inputs, FX provenance, markup, actor, and timestamp as the MVP revision history. Price changes and audit records commit atomically. Manual FX overrides remain active until explicitly replaced. The automatic provider connection remains deferred until a source is configured; no fabricated rates are used.
