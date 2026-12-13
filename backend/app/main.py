@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+import app.db.models
 from app.api import api_router
 from app.core.config import Settings, settings
 from app.core.exception_handlers import register_exception_handlers

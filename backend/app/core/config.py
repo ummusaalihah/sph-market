@@ -19,6 +19,14 @@ class Settings(BaseSettings):
 
     database_url: str = ""
     test_database_url: str = ""
+    jwt_secret: str = ""
+    jwt_issuer: str = "smh-market"
+    jwt_audience: str = "smh-market-admin"
+    access_token_lifetime_seconds: int = 900
+    refresh_session_lifetime_seconds: int = 604800
+    trusted_origins: list[str] = []
+    refresh_cookie_name: str = "smh_refresh_token"
+    refresh_cookie_secure: bool | None = None
 
 
 settings = Settings()
