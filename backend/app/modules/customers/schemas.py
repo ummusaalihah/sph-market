@@ -22,6 +22,7 @@ class CustomerContact(BaseModel):
     full_name: str
     phone_number: str
     email: str
+    whatsapp_consent: bool = False
 
     @field_validator("full_name")
     @classmethod
@@ -50,6 +51,7 @@ class CustomerPatch(BaseModel):
     full_name: str | None = None
     phone_number: str | None = None
     email: str | None = None
+    whatsapp_consent: bool | None = None
 
     @field_validator("full_name")
     @classmethod

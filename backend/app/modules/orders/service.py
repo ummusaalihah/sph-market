@@ -15,6 +15,7 @@ from app.modules.audit.service import record_audit
 from app.modules.catalogue.models import Product, ProductVariant
 from app.modules.customers.schemas import normalize_phone
 from app.modules.customers.service import find_or_create_guest
+from app.modules.notifications.service import queue_event
 from app.modules.offers.models import PurchaseOffer
 from app.modules.orders.models import CheckoutRequest, Order, OrderItem, PublicRateLimit
 from app.modules.orders.schemas import OrderRequest, QuoteRequest
@@ -361,6 +362,7 @@ async def create_orders(
             entity_id=str(order.id),
             new_values={"source": source, "total_amount": group["total_amount"]},
         )
+        await queue_event(session, order, "order_received", str(order.id))
     session.add(
         CheckoutRequest(
             scope=source,

@@ -1,6 +1,6 @@
 # 15. Dashboard and reporting API
 
-Version 0.1 · 2026-12-11 · Proposed; not yet reviewed with owner
+Version 0.2 · 2026-12-14 · M8 routes and permissions approved by owner
 
 [Master API reference](README.md)
 
@@ -20,6 +20,8 @@ All paths below are relative to `/api/v1`. See the master reference for common c
 | GET | `/admin/reports/financial` | Owner: financial_reports.read | 200 | Date filters → cash collected, refunds, order value, balances, estimated profitability |
 | GET | `/admin/reports/orders/export` | Staff: reports.orders.read | 200 | Filtered safe CSV export |
 | GET | `/admin/reports/financial/export` | Owner: financial_reports.read | 200 | Filtered financial CSV export |
+| GET | `/admin/reports/orders/export.xlsx` | Staff: reports.orders.read | 200 | Filtered safe XLSX export |
+| GET | `/admin/reports/financial/export.xlsx` | Owner: financial_reports.read | 200 | Filtered financial XLSX export |
 
 ## Business rules
 
@@ -47,4 +49,8 @@ orders, order_items, payments, refunds, refund_transactions, order_rollovers, pr
 
 ## Design notes / acceptance checks
 
-Exact KPIs, timezone presentation, report accounting periods and export limits proposed; no reporting tables initially.
+## M8 owner approval (2026-12-14)
+
+Use Africa/Lagos calendar dates for filters, stored UTC timestamps and half-open UTC intervals. Interactive ranges are limited to 366 calendar days. Exports use identical filters and permissions for CSV and XLSX, reject more than 10,000 data rows with a clear error, and prevent spreadsheet formula injection.
+
+Period activity reports distinguish provider-verified cash received (including receipts awaiting reconciliation), accepted applied payments, provider-confirmed completed refunds, rollover credit and created order value. Created order value excludes rollover replacement orders and reports rollover credit separately. Current snapshots distinguish active refund obligations, unfulfilled order value and collectible balances on active collectible orders. Rollover credit is not new cash. Avoid double counting across original and replacement orders, installments and refund attempts. Group money by currency; do not combine currencies without a documented conversion policy. Owner and worker permissions in this module are approved and provisioned idempotently. No reporting tables are needed initially.

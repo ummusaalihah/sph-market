@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select, text
@@ -27,9 +28,13 @@ async def find_or_create_guest(
         select(Customer).where(Customer.phone_number == contact.phone_number)
     )
     if customer is None:
-        customer = Customer(**contact.model_dump())
+        customer = Customer(**contact.model_dump(exclude={"whatsapp_consent"}))
+        if contact.whatsapp_consent:
+            customer.whatsapp_consent_at = datetime.now(UTC)
         session.add(customer)
         await session.flush()
+    elif contact.whatsapp_consent and customer.whatsapp_consent_at is None:
+        customer.whatsapp_consent_at = datetime.now(UTC)
     return customer
 
 
@@ -48,7 +53,10 @@ async def update_customer(
         "phone_number" in values and values["phone_number"] != customer.phone_number
     )
     for field, value in values.items():
-        setattr(customer, field, value)
+        if field == "whatsapp_consent":
+            customer.whatsapp_consent_at = datetime.now(UTC) if value else None
+        else:
+            setattr(customer, field, value)
     if phone_changed:
         customer.phone_verified_at = None
     await record_audit(

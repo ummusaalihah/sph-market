@@ -854,20 +854,20 @@ Provide business visibility and reliable customer communication.
 
 ### Tasks
 
-- [ ] Implement dashboard summaries.
-- [ ] Implement order statistics.
-- [ ] Implement inventory statistics.
-- [ ] Implement procurement summaries.
-- [ ] Implement financial reports.
-- [ ] Implement notification records.
-- [ ] Implement transactional outbox processing.
-- [ ] Implement notification worker.
-- [ ] Implement processing leases.
-- [ ] Implement bounded retry policies.
-- [ ] Implement WhatsApp integration.
-- [ ] Implement message status webhooks.
-- [ ] Implement notification reconciliation.
-- [ ] Implement automated tests.
+- [x] Implement dashboard summaries.
+- [x] Implement order statistics.
+- [x] Implement inventory statistics.
+- [x] Implement procurement summaries.
+- [x] Implement financial reports.
+- [x] Implement notification records.
+- [x] Implement transactional outbox processing.
+- [x] Implement notification worker.
+- [x] Implement processing leases.
+- [x] Implement bounded retry policies.
+- [x] Implement WhatsApp integration.
+- [x] Implement message status webhooks.
+- [x] Implement notification reconciliation.
+- [x] Implement automated tests.
 
 ### Acceptance Criteria
 
@@ -885,6 +885,8 @@ be confirmed before activating the integration.
 
 The core e-commerce application must remain functional
 without WhatsApp integration.
+
+M8 owner approval (2026-12-14) confirms API modules 14–15, WhatsApp status webhooks in module 18, associated worker/owner permissions, and XLSX exports. Reporting uses Africa/Lagos calendar dates, 366-day interactive limits, 10,000-row export limits, formula-safe CSV/XLSX and currency-separated period activity and current balances. Notifications require recorded consent, approved utility templates, five-attempt maximum, two-minute leases and owner review of ambiguous sends. Missing consent or configuration stays reviewable without automatic retries. Production provider activation and approved Meta templates require actual credentials and provider approval; automated tests use mock delivery.
 
 ---
 
@@ -1019,7 +1021,7 @@ Outstanding financial rules must not be silently assumed.
 | M5 — Payment processing | Not started |
 | M6 — Procurement and fulfilment | Not started |
 | M7 — Refunds and rollovers | Backend implemented; 176 tests passed and migration verified 2026-12-14 |
-| M8 — Reporting and notifications | Not started |
+| M8 — Reporting and notifications | Backend implemented; 184 tests passed and migration verified 2026-12-14 |
 | M9 — Production readiness | Not started |
 
 ---

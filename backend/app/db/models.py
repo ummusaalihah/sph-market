@@ -3,6 +3,7 @@ from app.modules.catalogue.models import Category, Product, ProductImage, Produc
 from app.modules.customers.models import Customer
 from app.modules.identity.models import Permission, RefreshToken, Role, User
 from app.modules.inventory.models import IncomingStock
+from app.modules.notifications.models import Notification
 from app.modules.offers.models import PurchaseOffer
 from app.modules.orders.models import CheckoutRequest, Order, OrderItem, PublicRateLimit
 from app.modules.payments.models import Payment, PaymentInitialization, WebhookInbox
@@ -27,6 +28,7 @@ __all__ = [
     "ExchangeRate",
     "IncomingStock",
     "MoqCampaign",
+    "Notification",
     "Order",
     "OrderItem",
     "OrderRollover",

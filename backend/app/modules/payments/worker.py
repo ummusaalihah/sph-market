@@ -28,6 +28,9 @@ async def _flag_expired_unresolved(session: AsyncSession, payment: Payment) -> N
 
 async def _finish(session: AsyncSession, identifier, status: str, error_code: str | None = None, proof=None) -> None:
     entry = await session.scalar(select(WebhookInbox).where(WebhookInbox.id == identifier).with_for_update().execution_options(populate_existing=True))
+    if entry is None:
+        await session.rollback()
+        return
     entry.status = status
     entry.error_code = error_code
     entry.lease_until = None
@@ -120,6 +123,9 @@ async def reconcile_pending_payment(session: AsyncSession, provider: PaymentProv
         proof = await provider.verify(reference)
     except ProviderUnavailableError:
         payment = await session.scalar(select(Payment).where(Payment.id == payment_id).with_for_update().execution_options(populate_existing=True))
+        if payment is None:
+            await session.rollback()
+            return 1
         payment.reconcile_lease_until = None
         payment.next_reconcile_at = datetime.now(UTC) + timedelta(seconds=min(3600, 2 ** min(attempts, 10)))
         await _flag_expired_unresolved(session, payment)
@@ -127,6 +133,9 @@ async def reconcile_pending_payment(session: AsyncSession, provider: PaymentProv
         return 1
     payment = await apply_verified_result(session, payment_id, proof)
     payment = await session.scalar(select(Payment).where(Payment.id == payment_id).with_for_update().execution_options(populate_existing=True))
+    if payment is None:
+        await session.rollback()
+        return 1
     payment.reconcile_lease_until = None
     payment.next_reconcile_at = datetime.now(UTC) + timedelta(seconds=60) if payment.status == "pending" else None
     if payment.status == "pending":

@@ -131,6 +131,7 @@ Version 0.3 | 2026-12-11 | Proposed logical schema
 | phone_number | VARCHAR(16) | UQ, normalized E.164 |
 | email | VARCHAR(254) | Required |
 | phone_verified_at | TIMESTAMPTZ | Nullable |
+| whatsapp_consent_at | TIMESTAMPTZ | Nullable; explicit messaging consent, clear on withdrawal |
 | created_at | TIMESTAMPTZ | Required |
 | updated_at | TIMESTAMPTZ | Required |
 
@@ -870,6 +871,8 @@ M7 owner approval (2026-12-14): use a replacement order and validated JSONB allo
 - Unique idempotency key.
 - Unique provider message ID.
 - Notifications are queued alongside business transactions.
+
+M8 owner approval (2026-12-14): the `whatsapp_consent_at` addition records customer opt-in and is rechecked before automatic sending. Only the eight events above are queued. Claims use a two-minute lease, at most five attempts, and reviewable uncertain outcomes. Missing consent, approved templates or provider configuration does not trigger automatic retries. Financial reports remain derived from existing transactions, with currency-separated period activity and current balances; they introduce no reporting tables.
 - External message sending occurs after commit.
 - Workers claim notification jobs atomically.
 - Processing leases support recovery of stuck jobs.

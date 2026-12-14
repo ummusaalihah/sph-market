@@ -8,6 +8,8 @@ import logging
 
 from app.core.config import settings
 from app.db.session import create_engine, create_session_factory
+from app.modules.notifications.provider import select_notification_provider
+from app.modules.notifications.worker import process_notification_work
 from app.modules.orders.service import clean_expired_rate_limits, release_expired_unpaid
 from app.modules.payments.provider import select_payment_provider
 from app.modules.payments.worker import process_webhook_work, reconcile_pending_payment
@@ -20,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 async def main() -> None:
     provider = select_payment_provider(settings)
+    notification_provider = select_notification_provider(settings)
     engine = create_engine(settings)
     factory = create_session_factory(engine)
     try:
@@ -30,6 +33,7 @@ async def main() -> None:
                     worked += await reconcile_pending_payment(session, provider)
                     worked += await process_refund_work(session, provider)
                     worked += await expire_rollover_proposals(session)
+                    worked += await process_notification_work(session, notification_provider, settings.whatsapp_templates)
                     worked += await close_expired_batch(session)
                     await release_expired_unpaid(session)
                     await clean_expired_rate_limits(session)

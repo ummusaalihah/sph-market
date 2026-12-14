@@ -13,6 +13,7 @@ from app.core.exceptions import (
 )
 from app.modules.audit.service import record_audit
 from app.modules.customers.schemas import normalize_phone
+from app.modules.notifications.service import queue_event
 from app.modules.orders.models import Order, OrderItem
 from app.modules.orders.service import fingerprint, money
 from app.modules.payments.models import Payment, PaymentInitialization
@@ -62,11 +63,20 @@ async def credited_amount(session: AsyncSession, order_id: UUID) -> Decimal:
     incoming = (await session.scalars(select(OrderRollover).where(OrderRollover.destination_order_id == order_id, OrderRollover.status == "completed"))).all()
     outgoing = (await session.scalars(select(OrderRollover).where(OrderRollover.source_order_id == order_id, OrderRollover.status == "completed"))).all()
     refunded = await session.scalar(select(func.coalesce(func.sum(RefundTransaction.amount), 0)).join(Refund, Refund.id == RefundTransaction.refund_id).where(Refund.order_id == order_id, RefundTransaction.status == "successful"))
-    return Decimal(direct) + sum((row.credit_amount for row in incoming), Decimal(0)) - sum((row.credit_amount for row in outgoing), Decimal(0)) - Decimal(refunded)
+    direct_amount = direct if direct is not None else Decimal(0)
+    refunded_amount = refunded if refunded is not None else Decimal(0)
+    return direct_amount + sum((row.credit_amount for row in incoming), Decimal(0)) - sum((row.credit_amount for row in outgoing), Decimal(0)) - refunded_amount
 
 
 def _initialization_output(payment: Payment, record: PaymentInitialization) -> dict:
     return {"payment_reference": payment.reference, "amount": money(payment.amount), "currency": payment.currency, "status": payment.status, "authorization_url": record.authorization_url}
+
+
+async def _lock_initialization(session: AsyncSession, initialization_id: UUID) -> PaymentInitialization:
+    record = await session.scalar(select(PaymentInitialization).where(PaymentInitialization.id == initialization_id).with_for_update().execution_options(populate_existing=True))
+    if record is None:
+        raise ResourceNotFoundError("Payment initialization not found")
+    return record
 
 
 async def initialize_payment(session: AsyncSession, order_reference: str, phone: str, amount: Decimal, idempotency_key: str, provider: PaymentProvider) -> dict:
@@ -85,6 +95,8 @@ async def initialize_payment(session: AsyncSession, order_reference: str, phone:
         if previous.request_fingerprint != request_hash:
             raise ConflictError("Idempotency key was used for a different payment request")
         payment = await session.get(Payment, previous.payment_id)
+        if payment is None:
+            raise ResourceNotFoundError("Payment not found")
         return _initialization_output(payment, previous)
     if order.status not in {"pending", "confirmed", "procured", "in_transit", "ready"} or (order.status == "pending" and order.quote_expires_at <= datetime.now(UTC)):
         raise ConflictError("Order is not eligible for payment")
@@ -115,16 +127,16 @@ async def initialize_payment(session: AsyncSession, order_reference: str, phone:
     try:
         initialized = await provider.initialize(payment.reference, payment.checkout_email, amount_to_kobo(amount), payment.currency)
     except ProviderUnavailableError:
-        record = await session.scalar(select(PaymentInitialization).where(PaymentInitialization.id == record.id).with_for_update().execution_options(populate_existing=True))
+        record = await _lock_initialization(session, record.id)
         record.state = "uncertain"
         await session.commit()
         raise
     if initialized.reference != payment.reference:
-        record = await session.scalar(select(PaymentInitialization).where(PaymentInitialization.id == record.id).with_for_update().execution_options(populate_existing=True))
+        record = await _lock_initialization(session, record.id)
         record.state = "uncertain"
         await session.commit()
         raise ProviderUnavailableError("Payment provider returned an invalid reference")
-    record = await session.scalar(select(PaymentInitialization).where(PaymentInitialization.id == record.id).with_for_update().execution_options(populate_existing=True))
+    record = await _lock_initialization(session, record.id)
     record.state = "initialized"
     record.authorization_url = initialized.authorization_url
     await session.commit()
@@ -137,7 +149,11 @@ async def apply_verified_result(session: AsyncSession, payment_id: UUID, proof: 
     if payment_order_id is None:
         raise ResourceNotFoundError("Payment not found")
     order = await session.scalar(select(Order).where(Order.id == payment_order_id).with_for_update().execution_options(populate_existing=True))
+    if order is None:
+        raise ResourceNotFoundError("Order not found")
     payment = await session.scalar(select(Payment).where(Payment.id == payment_id).with_for_update().execution_options(populate_existing=True))
+    if payment is None:
+        raise ResourceNotFoundError("Payment not found")
     if payment.applied_amount > 0:
         return payment
     now = datetime.now(UTC)
@@ -217,6 +233,8 @@ async def apply_verified_result(session: AsyncSession, payment_id: UUID, proof: 
         payment.requires_review = True
         payment.reconciliation_reason = reason
     else:
+        if amount is None:
+            raise RuntimeError("Verified payment amount is missing")
         payment.requires_review = False
         payment.reconciliation_reason = None
         payment.applied_amount = amount
@@ -230,5 +248,7 @@ async def apply_verified_result(session: AsyncSession, payment_id: UUID, proof: 
                 item.reservation_status = "committed"
 
     await record_audit(session, actor_type="system", action="payments.verify", entity_type="payments", entity_id=str(payment.id), old_values={"status": previous_status}, new_values={"status": payment.status, "applied_amount": str(payment.applied_amount), "requires_review": payment.requires_review, "reconciliation_reason": payment.reconciliation_reason})
+    if payment.applied_amount > 0:
+        await queue_event(session, order, "balance_payment_confirmed" if credited > 0 else "payment_confirmed", str(payment.id))
     await session.commit()
     return payment

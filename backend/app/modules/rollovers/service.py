@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import ConflictError, ResourceNotFoundError
 from app.modules.audit.service import record_audit
 from app.modules.customers.schemas import normalize_phone
+from app.modules.notifications.service import queue_event
 from app.modules.orders.models import Order, OrderItem
 from app.modules.orders.schemas import CheckoutItem, QuoteRequest
 from app.modules.orders.service import calculate_groups, fingerprint, money
@@ -417,6 +418,7 @@ async def complete_rollover(
             "excess_refund_amount": money(excess),
         },
     )
+    await queue_event(session, destination, "moq_rollover_confirmed", str(rollover.id))
     await session.commit()
     return rollover
 

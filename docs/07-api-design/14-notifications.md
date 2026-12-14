@@ -1,6 +1,6 @@
 # 14. Notifications API
 
-Version 0.1 · 2026-12-11 · Proposed; not yet reviewed with owner
+Version 0.2 · 2026-12-14 · M8 routes and permissions approved by owner
 
 [Master API reference](README.md)
 
@@ -50,3 +50,9 @@ notifications, orders, audit_logs
 ## Design notes / acceptance checks
 
 No separate broker required initially. Provider approval, callback identity and template mapping must be validated. Notification payload access must be permission controlled.
+
+## M8 owner approval (2026-12-14)
+
+Queue only the eight events in the database design, within the business transaction. Automatic WhatsApp sending requires recorded customer consent, rechecked before delivery, and a configured approved utility template for the event. Missing consent, template or credentials creates a reviewable unsent record, with manual communication available. Manual follow-up is distinct from provider-confirmed delivery. Use mock delivery in development and tests; automated tests must not send customer messages.
+
+Use at most five automatic attempts including the first, exponential backoff with jitter and applicable provider retry instructions. Workers use two-minute claims and must hold expired or ambiguous claims for owner review before another send. Reconciliation uses verified provider evidence or records manual follow-up; it must never invent delivery confirmation or blindly resend an uncertain attempt. A failed delivery must not reverse its originating business transaction. Owner and worker permissions in this module are approved and provisioned idempotently.

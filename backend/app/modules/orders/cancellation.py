@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import ConflictError, PermissionDeniedError
 from app.modules.audit.service import record_audit
 from app.modules.catalogue.models import ProductVariant
+from app.modules.notifications.service import queue_event
 from app.modules.orders.models import Order, OrderItem
 from app.modules.payments.models import Payment
 from app.modules.refunds.service import lock_order
@@ -90,5 +91,6 @@ async def cancel_order(
         entity_id=str(order.id),
         new_values={"initiator": initiator, "reason": reason, "paid": paid},
     )
+    await queue_event(session, order, "order_cancelled", str(order.id))
     await session.commit()
     return order

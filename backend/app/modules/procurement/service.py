@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.service import record_audit
+from app.modules.notifications.service import queue_event
 from app.modules.orders.models import Order, OrderItem
 from app.modules.payments.models import Payment, WebhookInbox
 from app.modules.payments.service import required_initial_payment
@@ -165,6 +166,7 @@ async def close_batch(
                 order.status = "awaiting_moq_resolution"
                 order.version += 1
                 await record_audit(session, actor_type="system", action="orders.moq_failed", entity_type="orders", entity_id=str(order.id), new_values={"status": order.status})
+                await queue_event(session, order, "moq_unsuccessful", str(order.id))
             continue
         if order.id not in eligible:
             continue
@@ -284,6 +286,7 @@ async def _cancel_orders_for_procurement_failure(session: AsyncSession, predicat
         order.version += 1
         order.financial_version += 1
         await record_audit(session, actor_type="user", actor_id=actor_id, action="orders.cancelled", entity_type="orders", entity_id=str(order.id), new_values={"initiator": "business", "reason": reason, "procurement_failure": True})
+        await queue_event(session, order, "order_cancelled", str(order.id))
 
 
 async def procure_batch(session: AsyncSession, identifier: UUID, actor_id: UUID) -> ProcurementBatch:

@@ -39,6 +39,7 @@ EXPECTED_TABLES = {
     "refunds",
     "refund_transactions",
     "order_rollovers",
+    "notifications",
 }
 BACKEND_ROOT = Path(__file__).parents[2]
 

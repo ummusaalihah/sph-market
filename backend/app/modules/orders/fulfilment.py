@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.service import record_audit
+from app.modules.notifications.service import queue_event
 from app.modules.orders.models import Order, OrderItem
 from app.modules.payments.models import Payment
 from app.modules.procurement.models import (
@@ -94,6 +95,7 @@ async def mark_order_ready(
         entity_id=str(identifier),
         new_values={"status": order.status},
     )
+    await queue_event(session, order, "order_ready", str(order.id))
     await session.commit()
     return order
 

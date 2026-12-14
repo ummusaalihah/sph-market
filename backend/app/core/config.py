@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     paystack_allow_legacy_signature: bool = False
     payment_initialize_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
     payment_verify_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
+    notification_provider: Literal["mock", "meta", "disabled"] = "mock"
+    whatsapp_access_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_app_secret: str = ""
+    whatsapp_verify_token: str = ""
+    whatsapp_api_version: str = "v27.0"
+    whatsapp_templates: dict[str, str] = {}
 
 
 settings = Settings()

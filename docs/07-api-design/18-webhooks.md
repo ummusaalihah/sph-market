@@ -1,6 +1,6 @@
 # 18. Webhooks API
 
-Version 0.2 · 2026-12-13 · Payments scope approved for M5 by owner; WhatsApp and refunds remain proposed
+Version 0.3 · 2026-12-14 · Payment, refund and WhatsApp status webhook scopes approved by owner
 
 [Master API reference](README.md)
 
@@ -51,4 +51,6 @@ payments, refunds, refund_transactions, orders, order_items, notifications, audi
 
 M5 approval adds a durable payment webhook inbox. Persist authenticated events before acknowledgement; retries and concurrent processing must not duplicate financial effects. Prefer `Paystack-Signature` when present: verify HMAC-SHA512 of the timestamp, a period, and the original raw body with the dedicated webhook signing secret; allow multiple v1 signatures and rotated secrets, compare in constant time, and enforce ±300 seconds. Reject malformed, expired, or invalid modern signatures without legacy fallback. Accept legacy `x-paystack-signature` only when the modern header is absent, legacy verification is explicitly enabled, and a secret key is configured. Independently verify transactions with Paystack before applying any money. The M5 endpoint covers payment events; refund and WhatsApp event handling remain outside this milestone.
 
-M7 owner approval (2026-12-14): handle refund events through the same durable inbox, matching the original refund attempt reference and independently checking provider refund status before applying financial effects. Unknown or uncertain outcomes remain subject to reconciliation. WhatsApp events remain proposed for M8.
+M7 owner approval (2026-12-14): handle refund events through the same durable inbox, matching the original refund attempt reference and independently checking provider refund status before applying financial effects. Unknown or uncertain outcomes remain subject to reconciliation.
+
+M8 owner approval (2026-12-14): enable WhatsApp verification challenge and signed status callbacks. Verify Meta's `X-Hub-Signature-256` HMAC-SHA256 over the original raw request body with the configured app secret before applying delivery status. Apply matched statuses monotonically and idempotently; an unknown provider message must receive a retryable response. Inbound conversations remain outside M8.

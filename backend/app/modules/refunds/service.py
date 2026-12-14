@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, ResourceNotFoundError
 from app.modules.audit.service import record_audit
+from app.modules.notifications.service import queue_event
 from app.modules.orders.models import Order
 from app.modules.orders.service import money
 from app.modules.payments.models import Payment
@@ -493,6 +494,11 @@ async def apply_refund_result(
             "requires_review": transaction.requires_review,
         },
     )
+    if refund.status == "successful":
+        order = await session.get(Order, refund.order_id)
+        if order is None:
+            raise ResourceNotFoundError("Order not found")
+        await queue_event(session, order, "refund_confirmed", str(refund.id))
     await session.commit()
     return transaction
 
