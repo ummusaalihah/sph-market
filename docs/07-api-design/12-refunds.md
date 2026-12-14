@@ -1,6 +1,6 @@
 # 12. Refunds API
 
-Version 0.1 · 2026-12-11 · Proposed; not yet reviewed with owner
+Version 0.1 · 2026-12-11 · M7 routes and permissions approved by owner 2026-12-14
 
 [Master API reference](README.md)
 
@@ -54,4 +54,11 @@ orders, payments, refunds, refund_transactions, order_rollovers, audit_logs, not
 
 ## Design notes / acceptance checks
 
-Business-initiated cancellation policy unresolved. Provider capabilities, retry identifiers and precise allocation order require validation; process jobs may use durable refund transaction rows without new queue table.
+Provider capabilities and retry behavior follow the M7 approved decisions below. Process jobs use durable refund transaction rows without a new queue table.
+
+## M7 approved decisions · 2026-12-14
+
+- Business-initiated paid cancellation refunds 100% of eligible accepted funds; voluntary customer cancellation uses the order's agreed percentage; unsuccessful MOQ refunds 100% of remaining eligible funds. Cancellation initiator is recorded explicitly.
+- Allocate eligible original payments by provider-confirmed receipt time, then payment ID. Reserve approved refunds against rollover allocations. Every provider attempt has a durable unique reference. Ambiguous attempts are reconciled by that reference; only provider-confirmed terminal failures can receive a new attempt reference.
+- Provider refund initiation is not success. Verify provider status and amount/currency against the original transaction, preserve unresolved records, and keep financial review separate from payment credit. Use Paystack's documented `POST /refund` and reference lookup; provider calls occur after committing durable request state.
+- A completed rollover with excess credit creates an owner-approved 100% refund obligation for the excess in the same database transaction. The worker executes it asynchronously.

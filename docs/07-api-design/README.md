@@ -52,15 +52,15 @@ Successful responses use the resource or documented result directly; 204 has no 
 | 07 | [Procurement](07-procurement.md) | M6 lifecycle approved | 19 |
 | 08 | [Pricing](08-pricing.md) | Approved for M3 | 10 |
 | 09 | [Checkout](09-checkout.md) | Approved for M4 | 2 |
-| 10 | [Orders](10-orders.md) | M4 and M6 fulfilment approved | 10 |
+| 10 | [Orders](10-orders.md) | M4, M6 fulfilment, and M7 cancellation approved | 10 |
 | 11 | [Payments](11-payments.md) | Approved for M5 | 6 |
-| 12 | [Refunds](12-refunds.md) | Proposed | 8 |
-| 13 | [MOQ rollovers](13-rollovers.md) | Proposed | 8 |
+| 12 | [Refunds](12-refunds.md) | Approved for M7 | 8 |
+| 13 | [MOQ rollovers](13-rollovers.md) | Approved for M7 | 8 |
 | 14 | [Notifications](14-notifications.md) | Proposed | 4 |
 | 15 | [Dashboard and reporting](15-dashboard.md) | Proposed | 6 |
 | 16 | [Business settings](16-settings.md) | Proposed | 3 |
 | 17 | [Audit](17-audit.md) | Proposed | 2 |
-| 18 | [Webhooks](18-webhooks.md) | Payment portion approved for M5 | 3 |
+| 18 | [Webhooks](18-webhooks.md) | Payment M5 and refund M7 portions approved | 3 |
 | | **Total** | | **132** |
 
 ## Overall business journey

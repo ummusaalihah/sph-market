@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -14,6 +15,18 @@ from app.modules.procurement.models import (
     ProcurementLine,
     ProcurementReceipt,
 )
+from app.modules.rollovers.models import OrderRollover
+
+
+async def _deadline_qualified_credit(session: AsyncSession, order: Order, closes_at: datetime) -> Decimal:
+    credited = await session.scalar(select(func.coalesce(func.sum(Payment.applied_amount), 0)).where(Payment.order_id == order.id, Payment.status == "successful", Payment.requires_review.is_(False), Payment.verified_at.is_not(None), Payment.paid_at.is_not(None), Payment.paid_at <= closes_at))
+    incoming = (await session.scalars(select(OrderRollover).where(OrderRollover.destination_order_id == order.id, OrderRollover.status == "completed"))).all()
+    for rollover in incoming:
+        for allocation in rollover.payment_allocations:
+            original = await session.get(Payment, UUID(allocation["payment_id"]))
+            if original and original.status == "successful" and original.verified_at and not original.requires_review and original.paid_at and original.paid_at <= closes_at:
+                credited += Decimal(allocation["amount"])
+    return credited
 
 
 async def campaign_progress(session: AsyncSession, campaign: MoqCampaign) -> dict:
@@ -24,7 +37,7 @@ async def campaign_progress(session: AsyncSession, campaign: MoqCampaign) -> dic
     orders = (await session.scalars(select(Order).where(Order.moq_campaign_id == campaign.id, Order.status == "confirmed"))).all()
     quantities = []
     for order in orders:
-        credited = await session.scalar(select(func.coalesce(func.sum(Payment.applied_amount), 0)).where(Payment.order_id == order.id, Payment.status == "successful", Payment.requires_review.is_(False), Payment.verified_at.is_not(None), Payment.paid_at.is_not(None), Payment.paid_at <= batch.closes_at))
+        credited = await _deadline_qualified_credit(session, order, batch.closes_at)
         if credited >= required_initial_payment(order.total_amount, order.required_deposit_percentage):
             quantity = await session.scalar(select(func.coalesce(func.sum(OrderItem.quantity), 0)).where(OrderItem.order_id == order.id))
             quantities.append(quantity)
@@ -108,16 +121,7 @@ async def close_batch(
     for order in orders:
         if order.status != "confirmed":
             continue
-        credited = await session.scalar(
-            select(func.coalesce(func.sum(Payment.applied_amount), 0)).where(
-                Payment.order_id == order.id,
-                Payment.status == "successful",
-                Payment.verified_at.is_not(None),
-                Payment.requires_review.is_(False),
-                Payment.paid_at.is_not(None),
-                Payment.paid_at <= batch.closes_at,
-            )
-        )
+        credited = await _deadline_qualified_credit(session, order, batch.closes_at)
         if credited >= required_initial_payment(order.total_amount, order.required_deposit_percentage):
             eligible.add(order.id)
     items = (
@@ -197,9 +201,7 @@ async def cancel_batch(
     )
     if batch is None or batch.status not in ("draft", "open") or not reason.strip():
         raise ValueError("Batch cannot be cancelled")
-    affected_order_ids = (await session.scalars(select(Order.id).where(Order.batch_id == identifier))).all()
-    if affected_order_ids and await session.scalar(select(Payment.id).where(Payment.order_id.in_(affected_order_ids), ((Payment.applied_amount > 0) | (Payment.status == "pending") | (Payment.requires_review.is_(True)))).limit(1)):
-        raise ValueError("Batch with payment commitments requires later refund resolution")
+    await _cancel_orders_for_procurement_failure(session, Order.batch_id == identifier, reason, actor_id)
     campaigns = (
         await session.scalars(
             select(MoqCampaign)
@@ -249,9 +251,7 @@ async def cancel_campaign(
         or not reason.strip()
     ):
         raise ValueError("Campaign cannot be cancelled")
-    affected_order_ids = (await session.scalars(select(Order.id).where(Order.moq_campaign_id == identifier))).all()
-    if affected_order_ids and await session.scalar(select(Payment.id).where(Payment.order_id.in_(affected_order_ids), ((Payment.applied_amount > 0) | (Payment.status == "pending") | (Payment.requires_review.is_(True)))).limit(1)):
-        raise ValueError("Campaign with payment commitments requires later refund resolution")
+    await _cancel_orders_for_procurement_failure(session, Order.moq_campaign_id == identifier, reason, actor_id)
     campaign.status = "cancelled"
     campaign.version += 1
     await record_audit(
@@ -265,6 +265,25 @@ async def cancel_campaign(
     )
     await session.commit()
     return campaign
+
+
+async def _cancel_orders_for_procurement_failure(session: AsyncSession, predicate, reason: str, actor_id: UUID) -> None:
+    orders = (await session.scalars(select(Order).where(predicate, Order.status.in_(("pending", "confirmed"))).order_by(Order.id).with_for_update())).all()
+    if not orders:
+        return
+    ids = [order.id for order in orders]
+    unresolved = await session.scalar(select(Payment.id).where(Payment.order_id.in_(ids), ((Payment.status == "pending") | (Payment.requires_review.is_(True)))).limit(1))
+    if unresolved:
+        raise ValueError("Unresolved payment attempts must be reconciled before procurement cancellation")
+    now = datetime.now(UTC)
+    for order in orders:
+        order.status = "cancelled"
+        order.cancelled_at = now
+        order.cancellation_reason = reason
+        order.cancellation_initiator = "business"
+        order.version += 1
+        order.financial_version += 1
+        await record_audit(session, actor_type="user", actor_id=actor_id, action="orders.cancelled", entity_type="orders", entity_id=str(order.id), new_values={"initiator": "business", "reason": reason, "procurement_failure": True})
 
 
 async def procure_batch(session: AsyncSession, identifier: UUID, actor_id: UUID) -> ProcurementBatch:

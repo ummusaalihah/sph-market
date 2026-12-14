@@ -13,6 +13,8 @@ from app.modules.procurement.models import (
     ProcurementLine,
     ProcurementReceipt,
 )
+from app.modules.refunds.models import Refund, RefundTransaction
+from app.modules.rollovers.models import OrderRollover
 from app.modules.settings.models import BusinessSettings
 
 __all__ = [
@@ -27,6 +29,7 @@ __all__ = [
     "MoqCampaign",
     "Order",
     "OrderItem",
+    "OrderRollover",
     "Payment",
     "PaymentInitialization",
     "Permission",
@@ -39,6 +42,8 @@ __all__ = [
     "PublicRateLimit",
     "PurchaseOffer",
     "RefreshToken",
+    "Refund",
+    "RefundTransaction",
     "Role",
     "User",
     "WebhookInbox",

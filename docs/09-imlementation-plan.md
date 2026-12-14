@@ -808,22 +808,22 @@ rollover workflows while preserving financial history.
 
 ### Tasks
 
-- [ ] Resolve outstanding refund business rules.
-- [ ] Finalize merged rollover allocation constraints.
-- [ ] Implement refund requests.
-- [ ] Implement refund calculations.
-- [ ] Implement owner approval.
-- [ ] Implement refund transactions.
-- [ ] Implement provider refund integration.
-- [ ] Implement refund reconciliation.
-- [ ] Implement rollover proposals.
-- [ ] Implement customer acceptance.
-- [ ] Implement rollover completion.
-- [ ] Preserve previous and revised purchasing terms.
-- [ ] Preserve original payment provenance.
-- [ ] Prevent duplicate financial allocations.
-- [ ] Implement financial audit logging.
-- [ ] Implement automated tests.
+- [x] Resolve outstanding refund business rules.
+- [x] Finalize merged rollover allocation constraints.
+- [x] Implement refund requests.
+- [x] Implement refund calculations.
+- [x] Implement owner approval.
+- [x] Implement refund transactions.
+- [x] Implement provider refund integration.
+- [x] Implement refund reconciliation.
+- [x] Implement rollover proposals.
+- [x] Implement customer acceptance.
+- [x] Implement rollover completion.
+- [x] Preserve previous and revised purchasing terms.
+- [x] Preserve original payment provenance.
+- [x] Prevent duplicate financial allocations.
+- [x] Implement financial audit logging.
+- [x] Implement automated tests.
 
 ### Acceptance Criteria
 
@@ -1018,7 +1018,7 @@ Outstanding financial rules must not be silently assumed.
 | M4 — Customer purchasing | Not started |
 | M5 — Payment processing | Not started |
 | M6 — Procurement and fulfilment | Not started |
-| M7 — Refunds and rollovers | Not started |
+| M7 — Refunds and rollovers | Backend implemented; 176 tests passed and migration verified 2026-12-14 |
 | M8 — Reporting and notifications | Not started |
 | M9 — Production readiness | Not started |
 

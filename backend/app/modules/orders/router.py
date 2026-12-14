@@ -11,6 +11,7 @@ from app.core.exceptions import ResourceNotFoundError
 from app.db.session import get_db
 from app.modules.catalogue.router import staff_permission
 from app.modules.identity.models import User
+from app.modules.orders.cancellation import cancel_order
 from app.modules.orders.fulfilment import (
     change_fulfilment_method,
     complete_order,
@@ -38,6 +39,11 @@ class TrackRequest(BaseModel):
 class VersionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version: int | None = Field(default=None, ge=1)
+
+
+class CancelRequest(VersionRequest):
+    reason: str = Field(min_length=3, max_length=2000)
+    initiator: Literal["customer", "business"]
 
 
 class FulfilmentMethodRequest(BaseModel):
@@ -214,6 +220,13 @@ async def get_order(
             for item in items
         ],
     }
+
+
+@router.post("/admin/orders/{identifier}/cancel")
+async def cancel(identifier: UUID, payload: CancelRequest, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("orders.update"))):
+    can_cancel_paid = user.role.name == "owner" and any(permission.code == "orders.cancel.paid" for permission in user.role.permissions)
+    order = await cancel_order(session, identifier, payload.reason, payload.initiator, user.id, is_owner=can_cancel_paid, expected_version=payload.expected_version)
+    return {"id": order.id, "status": order.status, "cancellation_reason": order.cancellation_reason, "cancellation_initiator": order.cancellation_initiator, "cancelled_at": order.cancelled_at}
 
 
 @router.post("/admin/orders/bulk-status")

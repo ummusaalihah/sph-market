@@ -1,6 +1,6 @@
 # 13. MOQ rollovers API
 
-Version 0.1 · 2026-12-11 · Proposed; not yet reviewed with owner
+Version 0.1 · 2026-12-11 · M7 routes and permissions approved by owner 2026-12-14
 
 [Master API reference](README.md)
 
@@ -55,4 +55,10 @@ order_rollovers, orders, order_items, payments, refunds, refund_transactions, mo
 
 ## Design notes / acceptance checks
 
-Replacement-order semantics follow V0.3 consolidation, not the earlier same-order proposal. JSON allocations lack native nested foreign keys; validate transactionally. Excess-credit policy and exact consent/expiry mechanism remain open.
+Replacement-order semantics and JSON allocations follow the M7 approved decisions below. JSON allocations lack native nested foreign keys and require transactional validation.
+
+## M7 approved decisions · 2026-12-14
+
+- A completed rollover creates a replacement order and retains original payment records. The rollover row stores validated original-payment allocations as JSONB. The customer accepts a proposal fingerprint through order reference and normalized phone proof; acceptance time records consent. Completion revalidates current purchase terms and destination eligibility.
+- Allocate only up to the replacement order total. Any excess becomes a 100% refund obligation against original eligible payments, persisted atomically with the replacement order and allocations. Process the external refund asynchronously. No wallet or unspecified residual credit is created.
+- Guest lookup, acceptance, and decline use the existing database-backed public rate limiter. Owner routes control proposals and completion; workers receive read access.

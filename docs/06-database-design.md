@@ -365,6 +365,7 @@ Version 0.3 | 2026-12-11 | Proposed logical schema
 | arrived_at | TIMESTAMPTZ | Nullable |
 | cancelled_at | TIMESTAMPTZ | Nullable |
 | cancellation_reason | TEXT | Nullable |
+| cancellation_initiator | VARCHAR(20) | Nullable; customer or business for M7 cancellations |
 | internal_note | TEXT | Nullable |
 | created_by | UUID | FK users |
 | version | INTEGER | Default 1, greater than zero |
@@ -682,6 +683,7 @@ Version 0.3 | 2026-12-11 | Proposed logical schema
 | eligible_amount | NUMERIC(14,2) | Non-negative |
 | refund_percentage | NUMERIC(7,2) | Between 0 and 100 |
 | refund_amount | NUMERIC(14,2) | Greater than zero |
+| policy_snapshot | JSONB | M7 calculation and accepted policy evidence |
 | status | ENUM | Default pending |
 | reason | TEXT | Required |
 | requested_by | UUID | FK users, nullable |
@@ -723,6 +725,7 @@ Version 0.3 | 2026-12-11 | Proposed logical schema
 | id | UUID | PK |
 | refund_id | UUID | FK refunds |
 | payment_id | UUID | FK payments |
+| retry_of_id | UUID | Nullable, unique FK refund_transactions; confirmed failed prior attempt |
 | reference | VARCHAR(100) | UQ |
 | provider_refund_id | VARCHAR(100) | UQ, nullable |
 | amount | NUMERIC(14,2) | Greater than zero |
@@ -731,6 +734,9 @@ Version 0.3 | 2026-12-11 | Proposed logical schema
 | requires_review | BOOLEAN | Default false |
 | processed_at | TIMESTAMPTZ | Nullable |
 | verified_at | TIMESTAMPTZ | Nullable |
+| next_reconcile_at | TIMESTAMPTZ | Nullable, durable worker schedule |
+| lease_until | TIMESTAMPTZ | Nullable, worker claim recovery |
+| reconcile_attempts | INTEGER | Non-negative |
 | created_at | TIMESTAMPTZ | Required |
 | updated_at | TIMESTAMPTZ | Required |
 
@@ -771,10 +777,12 @@ Version 0.3 | 2026-12-11 | Proposed logical schema
 | offered_terms_snapshot | JSONB | Required |
 | credit_amount | NUMERIC(14,2) | Non-negative |
 | payment_allocations | JSONB | Default [], original payment IDs, amounts and allocation timestamps |
+| proposal_fingerprint | CHAR(64) | Customer consent binds to offered terms |
 | status | ENUM | Default pending |
 | expires_at | TIMESTAMPTZ | Required |
 | accepted_at | TIMESTAMPTZ | Nullable |
 | completed_at | TIMESTAMPTZ | Nullable |
+| cancellation_reason | TEXT | Nullable |
 | created_at | TIMESTAMPTZ | Required |
 | updated_at | TIMESTAMPTZ | Required |
 
@@ -801,8 +809,10 @@ Version 0.3 | 2026-12-11 | Proposed logical schema
 - Subsequent rollovers retain original provider payment provenance; refunds reference original payments.
 - No refund and transfer of the same funds; completed allocation data and accepted snapshots are immutable.
 - Destination MOQ qualification requires its minimum initial payment.
-- This is not a general customer wallet. Excess credit policy remains unresolved; do not complete a rollover exceeding destination payable amount until that policy is defined.
-- Replacement-order semantics and JSON allocation representation are proposed to preserve the latest requested merged allocation history; validate before implementation.
+- This is not a general customer wallet. M7 excess credit handling follows the owner approval below.
+- Replacement-order semantics and JSON allocation representation were approved for M7 as recorded below.
+
+M7 owner approval (2026-12-14): use a replacement order and validated JSONB allocations of original payment IDs. Store a proposal fingerprint and customer acceptance timestamp as consent evidence. Transfer only up to the replacement order total; create a 100% refund obligation for any excess atomically with the replacement order and allocation. Provider execution is asynchronous. Original payment provenance is retained through subsequent rollovers.
 
 ---
 
@@ -1091,9 +1101,7 @@ idempotency, durable local state and reconciliation.
 - Reconciliation of pending payments at batch expiration.
 - Supplier conditions for combining multiple variants towards an MOQ.
 - Handling of supplier shortages and incomplete batch receipts.
-- Refund conditions for business-initiated cancellation.
-- Handling excess rollover credit when a new order is cheaper.
-- Provider-specific refund allocation and retry behaviour.
+- M7 resolutions: business-initiated cancellation returns 100% of eligible accepted funds; excess rollover credit creates a 100% refund obligation; original payments are allocated by receipt time and payment ID; uncertain provider attempts are reconciled before retry, and only confirmed terminal failures receive a new attempt reference.
 - Paystack integration testing.
 - WhatsApp API eligibility and template approval.
 - WhatsApp inbound event and conversation persistence.

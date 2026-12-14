@@ -62,7 +62,7 @@ async def persist_webhook(session: AsyncSession, raw_body: bytes) -> WebhookInbo
     event_type = parsed["event"]
     if len(event_type) > 100:
         raise ValueError("Invalid webhook event type")
-    reference = parsed["data"].get("reference")
+    reference = parsed["data"].get("refund_reference") if event_type.startswith("refund.") else parsed["data"].get("reference")
     if reference is not None and (not isinstance(reference, str) or len(reference) > 100):
         raise ValueError("Invalid webhook reference")
     event_key = hashlib.sha256(raw_body).hexdigest()

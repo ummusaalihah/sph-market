@@ -25,10 +25,23 @@ class VerificationResult:
     paid_at: datetime | None = None
 
 
+@dataclass(frozen=True)
+class RefundResult:
+    reference: str
+    status: str
+    amount_kobo: int | None
+    currency: str | None
+    provider_refund_id: str | None
+    transaction_reference: str | None
+    transaction_id: str | None = None
+
+
 class PaymentProvider(Protocol):
     name: str
     async def initialize(self, reference: str, email: str, amount_kobo: int, currency: str) -> InitializationResult: ...
     async def verify(self, reference: str) -> VerificationResult: ...
+    async def initiate_refund(self, reference: str, transaction_reference: str, amount_kobo: int) -> RefundResult: ...
+    async def verify_refund(self, reference: str) -> RefundResult: ...
 
 
 class MockPaymentProvider:
@@ -37,6 +50,7 @@ class MockPaymentProvider:
 
     def __init__(self) -> None:
         self._results: dict[str, VerificationResult] = {}
+        self._refunds: dict[str, RefundResult] = {}
 
     async def initialize(self, reference: str, email: str, amount_kobo: int, currency: str) -> InitializationResult:
         if amount_kobo <= 0 or currency != "NGN":
@@ -51,6 +65,23 @@ class MockPaymentProvider:
         if result.reference != reference:
             raise ValueError("Verification reference mismatch")
         self._results[reference] = result
+
+    async def initiate_refund(self, reference: str, transaction_reference: str, amount_kobo: int) -> RefundResult:
+        if amount_kobo <= 0 or not transaction_reference:
+            raise ValueError("Invalid mock refund")
+        result = RefundResult(reference, "pending", amount_kobo, "NGN", reference, transaction_reference)
+        existing = self._refunds.setdefault(reference, result)
+        if existing.amount_kobo != amount_kobo or existing.transaction_reference != transaction_reference:
+            raise ValueError("Refund reference was used with different terms")
+        return existing
+
+    async def verify_refund(self, reference: str) -> RefundResult:
+        return self._refunds.get(reference, RefundResult(reference, "unknown", None, None, None, None))
+
+    def set_refund_verification(self, reference: str, result: RefundResult) -> None:
+        if result.reference != reference:
+            raise ValueError("Refund reference mismatch")
+        self._refunds[reference] = result
 
 
 class PaystackPaymentProvider:
@@ -105,6 +136,45 @@ class PaystackPaymentProvider:
             currency=data.get("currency"), transaction_id=str(data["id"]) if data.get("id") is not None else None,
             channel=data.get("channel"), paid_at=paid_at,
         )
+
+    @staticmethod
+    def _refund_result(data: dict, reference: str) -> RefundResult:
+        amount = data.get("amount")
+        transaction = data.get("transaction")
+        transaction_reference = transaction.get("reference") if isinstance(transaction, dict) else data.get("transaction_reference")
+        if data.get("reference") != reference or not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+            raise ProviderUnavailableError("Payment provider returned invalid refund data")
+        transaction_id = str(transaction) if isinstance(transaction, int) and not isinstance(transaction, bool) else (str(transaction["id"]) if isinstance(transaction, dict) and transaction.get("id") is not None else None)
+        return RefundResult(reference, str(data.get("status")), amount, data.get("currency"), str(data["id"]) if data.get("id") is not None else None, transaction_reference, transaction_id)
+
+    async def initiate_refund(self, reference: str, transaction_reference: str, amount_kobo: int) -> RefundResult:
+        if amount_kobo <= 0 or not transaction_reference:
+            raise ValueError("Invalid refund initiation")
+        data = await self._request("POST", "/refund", payload={"transaction": transaction_reference, "amount": amount_kobo, "reference": reference})
+        return self._refund_result(data, reference)
+
+    async def verify_refund(self, reference: str) -> RefundResult:
+        async def send(client: httpx.AsyncClient):
+            return await client.get("/refund", params={"reference": reference}, headers={"Authorization": f"Bearer {self._secret_key}"})
+
+        try:
+            if self._client is None:
+                async with httpx.AsyncClient(base_url="https://api.paystack.co", timeout=10.0) as client:
+                    response = await send(client)
+            else:
+                response = await send(self._client)
+            response.raise_for_status()
+            body = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ProviderUnavailableError("Payment provider is unavailable") from exc
+        if not isinstance(body, dict) or body.get("status") is not True or not isinstance(body.get("data"), list):
+            raise ProviderUnavailableError("Payment provider response is invalid")
+        matches = [item for item in body["data"] if isinstance(item, dict) and item.get("reference") == reference]
+        if not matches:
+            return RefundResult(reference, "unknown", None, None, None, None)
+        if len(matches) != 1:
+            raise ProviderUnavailableError("Payment provider returned ambiguous refund data")
+        return self._refund_result(matches[0], reference)
 
 
 def select_payment_provider(config) -> PaymentProvider:

@@ -11,6 +11,8 @@ from app.modules.payments.models import Payment, WebhookInbox
 from app.modules.payments.provider import PaymentProvider
 from app.modules.payments.service import apply_verified_result
 from app.modules.procurement.models import ProcurementBatch
+from app.modules.refunds.models import RefundTransaction
+from app.modules.refunds.service import apply_refund_result
 
 
 async def _flag_expired_unresolved(session: AsyncSession, payment: Payment) -> None:
@@ -58,6 +60,22 @@ async def process_webhook_work(session: AsyncSession, provider: PaymentProvider)
     entry.attempts += 1
     entry.lease_until = now + timedelta(minutes=2)
     await session.commit()
+    if event_type.startswith("refund.") and reference:
+        transaction_id = await session.scalar(select(RefundTransaction.id).where(RefundTransaction.reference == reference))
+        if transaction_id is None:
+            await _finish(session, identifier, "review", "unknown_refund_reference")
+            return 1
+        try:
+            proof = await provider.verify_refund(reference)
+        except ProviderUnavailableError:
+            await _finish(session, identifier, "retry", "provider_unavailable")
+            return 1
+        if proof.status == "unknown":
+            await _finish(session, identifier, "retry", "refund_verification_pending")
+            return 1
+        transaction = await apply_refund_result(session, transaction_id, proof)
+        await _finish(session, identifier, "review" if transaction.requires_review else "processed", transaction.failure_reason if transaction.requires_review else None)
+        return 1
     if event_type != "charge.success" or not reference:
         await _finish(session, identifier, "review", "unsupported_event")
         return 1

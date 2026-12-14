@@ -486,7 +486,7 @@ Amount retained: NGN 2,000
 | Duplicate accidental receipt | Return applicable excess payment |
 
 Refund treatment for other business-initiated cancellation scenarios
-must be explicitly defined before implementation.
+was approved for M7 on 2026-12-14: return 100% of eligible accepted funds. Record the cancellation initiator explicitly so a business cancellation cannot be treated as a voluntary customer cancellation.
 
 - The applicable refund percentage and conditions must be disclosed
   before checkout.

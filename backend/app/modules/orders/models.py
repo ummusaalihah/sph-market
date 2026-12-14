@@ -76,6 +76,7 @@ class Order(TimestampMixin, Base):
             "fulfilment_method IN ('pickup','delivery')", name="ck_orders_fulfilment"
         ),
         CheckConstraint("currency = 'NGN'", name="ck_orders_currency"),
+        CheckConstraint("cancellation_initiator IS NULL OR cancellation_initiator IN ('customer','business')", name="ck_orders_cancellation_initiator"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -119,6 +120,7 @@ class Order(TimestampMixin, Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancellation_reason: Mapped[str | None] = mapped_column(Text)
+    cancellation_initiator: Mapped[str | None] = mapped_column(String(20))
     created_by: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id")
     )

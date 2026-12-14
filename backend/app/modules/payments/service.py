@@ -17,7 +17,9 @@ from app.modules.orders.models import Order, OrderItem
 from app.modules.orders.service import fingerprint, money
 from app.modules.payments.models import Payment, PaymentInitialization
 from app.modules.payments.provider import PaymentProvider, VerificationResult
-from app.modules.procurement.models import ProcurementBatch
+from app.modules.procurement.models import MoqCampaign, ProcurementBatch
+from app.modules.refunds.models import Refund, RefundTransaction
+from app.modules.rollovers.models import OrderRollover
 
 CENT = Decimal("0.01")
 
@@ -45,17 +47,22 @@ def validate_payment_amount(*, purchase_type: str, total: Decimal, credited: Dec
     balance = outstanding_balance(total, credited)
     if proposed > balance:
         raise ValueError("Payment exceeds outstanding balance")
-    if credited == 0:
-        minimum = required_initial_payment(total, deposit_percentage)
-        if proposed < minimum or (purchase_type == "in_stock" and proposed != total):
-            raise ValueError("Initial payment does not satisfy order terms")
-    elif purchase_type == "in_stock":
+    minimum = required_initial_payment(total, deposit_percentage)
+    if credited < minimum and proposed < minimum - credited:
+        raise ValueError("Initial payment does not satisfy order terms")
+    if credited == 0 and purchase_type == "in_stock" and proposed != total:
+        raise ValueError("Initial payment does not satisfy order terms")
+    if credited > 0 and purchase_type == "in_stock":
         raise ValueError("Stock orders do not allow installments")
     return proposed
 
 
 async def credited_amount(session: AsyncSession, order_id: UUID) -> Decimal:
-    return await session.scalar(select(func.coalesce(func.sum(Payment.applied_amount), 0)).where(Payment.order_id == order_id))
+    direct = await session.scalar(select(func.coalesce(func.sum(Payment.applied_amount), 0)).where(Payment.order_id == order_id))
+    incoming = (await session.scalars(select(OrderRollover).where(OrderRollover.destination_order_id == order_id, OrderRollover.status == "completed"))).all()
+    outgoing = (await session.scalars(select(OrderRollover).where(OrderRollover.source_order_id == order_id, OrderRollover.status == "completed"))).all()
+    refunded = await session.scalar(select(func.coalesce(func.sum(RefundTransaction.amount), 0)).join(Refund, Refund.id == RefundTransaction.refund_id).where(Refund.order_id == order_id, RefundTransaction.status == "successful"))
+    return Decimal(direct) + sum((row.credit_amount for row in incoming), Decimal(0)) - sum((row.credit_amount for row in outgoing), Decimal(0)) - Decimal(refunded)
 
 
 def _initialization_output(payment: Payment, record: PaymentInitialization) -> dict:
@@ -85,6 +92,10 @@ async def initialize_payment(session: AsyncSession, order_reference: str, phone:
         batch = await session.get(ProcurementBatch, order.batch_id)
         if batch is None or batch.status != "open" or batch.closes_at <= datetime.now(UTC):
             raise ConflictError("Procurement payment window has closed")
+        if order.moq_campaign_id:
+            campaign = await session.get(MoqCampaign, order.moq_campaign_id)
+            if campaign is None or campaign.status != "open":
+                raise ConflictError("MOQ campaign is closed")
     if await session.scalar(select(Payment.id).where(Payment.order_id == order.id, (Payment.status == "pending") | (Payment.requires_review.is_(True)))):
         raise ConflictError("An existing payment attempt must be resolved first")
     credited = await credited_amount(session, order.id)
@@ -199,7 +210,7 @@ async def apply_verified_result(session: AsyncSession, payment_id: UUID, proof: 
         reason = "overpayment"
     elif order.purchase_type == "in_stock" and any(item.reservation_status != "reserved" for item in items):
         reason = "reservation_unavailable"
-    elif order.status == "pending" and amount < required_initial_payment(order.total_amount, order.required_deposit_percentage):
+    elif order.status == "pending" and credited + amount < required_initial_payment(order.total_amount, order.required_deposit_percentage):
         reason = "deposit_not_met"
 
     if reason:
