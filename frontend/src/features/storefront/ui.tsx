@@ -1,0 +1,31 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { ShoppingBag, Menu, X, ArrowRight, PackageSearch } from "lucide-react";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import type { Product, ProductDetail, ProductImage } from "./contracts";
+import { useCart } from "./cart-context";
+import { usePublicQuery } from "./api";
+
+export function StoreShell({ children }: { children: React.ReactNode }) {
+  const { lines } = useCart(); const [open, setOpen] = useState(false);
+  const links = <><Link onClick={() => setOpen(false)} href="/shop">Shop all</Link><Link onClick={() => setOpen(false)} href="/orders/track">Track order</Link><Link onClick={() => setOpen(false)} href="/rollover-consent">Rollover</Link><Link onClick={() => setOpen(false)} href="/cart" className="inline-flex items-center gap-2"><ShoppingBag size={18} /> Cart{lines.length > 0 ? ` (${lines.reduce((sum, line) => sum + line.quantity, 0)})` : ""}</Link></>;
+  return <div className="min-h-screen bg-[#fbfaf7] text-[#202b2d]"><div className="bg-[#173b3b] px-4 py-2 text-center text-xs font-medium tracking-wide text-white">Thoughtful finds · clear prices · pickup in Nigeria</div><header className="sticky top-0 z-30 border-b border-[#e8e4da] bg-[#fbfaf7]/95 backdrop-blur"><div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-6"><Link href="/" className="text-xl font-black tracking-tight text-[#173b3b]">SMH <span className="font-medium">Market</span></Link><nav className="hidden items-center gap-7 text-sm font-medium md:flex">{links}</nav><div className="flex items-center gap-2 md:hidden"><Link href="/cart" aria-label="Cart" className="rounded-lg p-2"><ShoppingBag /></Link><button aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} className="rounded-lg p-2" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button></div></div>{open && <nav aria-label="Mobile shop navigation" className="flex flex-col gap-4 border-t border-[#e8e4da] px-5 py-5 text-sm font-medium md:hidden">{links}</nav>}</header><main>{children}</main><footer className="mt-20 border-t border-[#e8e4da] bg-[#f0eee8]"><div className="mx-auto grid max-w-7xl gap-8 px-5 py-10 text-sm sm:grid-cols-3"><div><p className="text-lg font-black text-[#173b3b]">SMH Market</p><p className="mt-2 text-[#62706d]">Shop in-stock items, preorders and group purchases with clear terms.</p></div><div><p className="font-semibold">Need help?</p><Link className="mt-2 block underline" href="/orders/track">Track an order</Link><Link className="mt-2 block underline" href="/rollover-consent">Review a rollover</Link></div><div><p className="font-semibold">Before you pay</p><p className="mt-2 text-[#62706d]">Final price, availability and purchase groups are confirmed by the checkout quote.</p></div></div></footer></div>;
+}
+export function StoreContainer({ children, className = "" }: { children: React.ReactNode; className?: string }) { return <div className={`mx-auto max-w-7xl px-4 sm:px-6 ${className}`}>{children}</div>; }
+export function StoreError({ message, retry }: { message: string; retry?: () => void }) { return <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-900"><p>{message}</p>{retry && <Button className="mt-3" variant="outline" onClick={retry}>Try again</Button>}</div>; }
+export function StoreEmpty({ title, text, href, action }: { title: string; text: string; href?: string; action?: string }) { return <div className="rounded-2xl border border-[#e8e4da] bg-white px-6 py-14 text-center"><PackageSearch className="mx-auto text-[#9cab9f]" size={40} /><h2 className="mt-4 text-xl font-bold">{title}</h2><p className="mx-auto mt-2 max-w-md text-sm text-[#62706d]">{text}</p>{href && <Link href={href} className="mt-5 inline-flex items-center gap-2 font-semibold text-[#176b62]">{action ?? "Shop products"}<ArrowRight size={16} /></Link>}</div>; }
+export function StoreLoading() { return <div role="status" className="rounded-xl bg-white p-8 text-sm text-[#62706d]">Loading…</div>; }
+export function MoneyText({ value }: { value: string | null | undefined }) { return <>{value ? new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN" }).format(Number(value)) : "Price on request"}</>; }
+export function offerLabel(type: string) { return type === "in_stock" ? "In stock" : type === "preorder" ? "Preorder" : type === "moq" ? "Group buy" : type; }
+export function ProductPhoto({ images, name, variantId, className = "" }: { images: ProductImage[]; name: string; variantId?: string; className?: string }) {
+  const image = [...images].sort((a, b) => a.sort_order - b.sort_order).find(item => item.variant_id === variantId) ?? [...images].sort((a, b) => a.sort_order - b.sort_order).find(item => item.variant_id === null) ?? images[0];
+  return <div className={`relative overflow-hidden bg-[#e9ece5] ${className}`}>{image ? <Image src={image.image_url} alt={image.alt_text || name} fill sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw" className="object-cover" unoptimized /> : <div className="flex h-full items-center justify-center p-5 text-center text-sm text-[#708078]">Image coming soon</div>}</div>;
+}
+export function ProductCard({ item }: { item: Product }) {
+  const detail = usePublicQuery<ProductDetail>(["product", item.slug], `/products/${encodeURIComponent(item.slug)}`);
+  const offer = detail.data?.offers[0];
+  return <Link href={`/shop/${encodeURIComponent(item.slug)}`} className="group overflow-hidden rounded-2xl border border-[#e8e4da] bg-white transition-shadow hover:shadow-lg"><ProductPhoto images={detail.data?.images ?? []} name={item.name} className="aspect-[4/3]" /><div className="p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#38776b]">{offer ? offerLabel(offer.purchase_type) : "Explore"}</p><h3 className="mt-1 line-clamp-2 text-lg font-bold group-hover:text-[#176b62]">{item.name}</h3><p className="mt-2 line-clamp-2 min-h-10 text-sm text-[#62706d]">{item.description || "View options and availability"}</p><p className="mt-3 font-bold">{offer ? <>From <MoneyText value={offer.selling_price} /></> : "View details"}</p></div></Link>;
+}

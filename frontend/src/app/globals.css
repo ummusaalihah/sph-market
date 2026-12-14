@@ -1,0 +1,8 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { --ink: #182538; --muted: #657286; --canvas: #f5f7fa; --surface: #ffffff; --line: #dce3ea; --brand: #1b5c82; }
+* { box-sizing: border-box; }
+html, body { min-height: 100%; }
+body { margin: 0; background: var(--canvas); color: var(--ink); }

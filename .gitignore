@@ -24,8 +24,11 @@ htmlcov/
 # Frontend
 node_modules/
 .next/
+.next-dev/
 out/
 *.tsbuildinfo
+.env.local
+package-lock.json
 
 # Logs
 *.log
