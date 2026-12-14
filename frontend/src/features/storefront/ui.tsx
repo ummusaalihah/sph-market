@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ShoppingBag, Menu, X, ArrowRight, PackageSearch } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { Product, ProductDetail, ProductImage } from "./contracts";
+import { lowestOffer, type Product, type ProductDetail, type ProductImage } from "./contracts";
 import { useCart } from "./cart-context";
 import { usePublicQuery } from "./api";
 
@@ -26,6 +26,6 @@ export function ProductPhoto({ images, name, variantId, className = "" }: { imag
 }
 export function ProductCard({ item }: { item: Product }) {
   const detail = usePublicQuery<ProductDetail>(["product", item.slug], `/products/${encodeURIComponent(item.slug)}`);
-  const offer = detail.data?.offers[0];
+  const offer = lowestOffer(detail.data?.offers ?? []);
   return <Link href={`/shop/${encodeURIComponent(item.slug)}`} className="group overflow-hidden rounded-2xl border border-[#e8e4da] bg-white transition-shadow hover:shadow-lg"><ProductPhoto images={detail.data?.images ?? []} name={item.name} className="aspect-[4/3]" /><div className="p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#38776b]">{offer ? offerLabel(offer.purchase_type) : "Explore"}</p><h3 className="mt-1 line-clamp-2 text-lg font-bold group-hover:text-[#176b62]">{item.name}</h3><p className="mt-2 line-clamp-2 min-h-10 text-sm text-[#62706d]">{item.description || "View options and availability"}</p><p className="mt-3 font-bold">{offer ? <>From <MoneyText value={offer.selling_price} /></> : "View details"}</p></div></Link>;
 }

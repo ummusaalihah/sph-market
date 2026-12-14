@@ -27,9 +27,24 @@ export function cartRemove(lines: CartLine[], offerId: string): CartLine[] { ret
 export function cartQuoteItems(lines: CartLine[]) { return lines.map(line => ({ offer_id: line.offerId, quantity: line.quantity })); }
 export function quoteExpired(expiresAt: string, now = Date.now()) { return !Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= now; }
 export function selectableGroupKeys(quote: Quote) { return quote.groups.map(group => group.key); }
+export function offersForVariant(detail: ProductDetail, variantId: string | undefined) { return variantId ? detail.offers.filter(offer => offer.variant_id === variantId) : []; }
+export function lowestOffer(offers: Offer[]) {
+  const cents = (value: string) => { const [whole, fraction = ""] = value.split("."); return BigInt(whole) * BigInt(100) + BigInt(fraction.padEnd(2, "0")); };
+  return offers.reduce<Offer | undefined>((lowest, offer) => !lowest || cents(offer.selling_price) < cents(lowest.selling_price) ? offer : lowest, undefined);
+}
+export function checkoutKey(previous: { fingerprint: string; key: string } | null, payload: unknown, create: () => string) {
+  const fingerprint = JSON.stringify(payload);
+  return previous?.fingerprint === fingerprint ? previous : { fingerprint, key: create() };
+}
+export function paymentState(result: PaymentVerification): "verified" | "review" | "failed" | "pending" {
+  if (result.requires_review) return "review";
+  if (result.payment_status === "successful") return "verified";
+  if (["failed", "abandoned"].includes(result.payment_status)) return "failed";
+  return "pending";
+}
 export function estimatedLineTotal(line: CartLine): string {
-  const cents = (value: string) => { const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value); return match ? BigInt(match[1]) * 100n + BigInt((match[2] ?? "").padEnd(2, "0")) : 0n; };
+  const cents = (value: string) => { const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value); return match ? BigInt(match[1]) * BigInt(100) + BigInt((match[2] ?? "").padEnd(2, "0")) : BigInt(0); };
   const amount = (cents(line.unitPrice) + cents(line.unitShippingFee)) * BigInt(line.quantity);
-  return `${amount / 100n}.${String(amount % 100n).padStart(2, "0")}`;
+  return `${amount / BigInt(100)}.${String(amount % BigInt(100)).padStart(2, "0")}`;
 }
 export function paymentReturnReference(params: URLSearchParams) { return params.get("reference") ?? params.get("trxref") ?? ""; }
