@@ -4,7 +4,7 @@ Version 0.1 · 2026-12-11 · Logical REST API specification
 
 ## Scope and status
 
-This directory consolidates the seven modules reviewed in conversation. Pricing (module 08) was approved for M3. Checkout and Orders (modules 09–10) were approved for M4 on 2026-12-13. Payments (module 11) and the payment portion of Webhooks (module 18) were approved for M5 on 2026-12-13. Modules 12–17 and nonpayment portions of module 18 remain proposed. Database Design V0.3 and Authentication API V0.1 are the baseline, with approved M4 and M5 persistence additions. Earlier planning documents contain superseded rules; V0.3 and the latest walkthrough take precedence.
+This directory consolidates the seven modules reviewed in conversation. Pricing (module 08) was approved for M3. Checkout and Orders (modules 09–10) were approved for M4 on 2026-12-13. Payments (module 11) and the payment portion of Webhooks (module 18) were approved for M5 on 2026-12-13. The Procurement lifecycle (module 07) and M6 fulfilment routes in Orders (module 10) were approved on 2026-12-14. Modules 12–17 and nonpayment portions of module 18 remain proposed. Database Design V0.3 and Authentication API V0.1 are the baseline, with approved M4–M6 persistence additions. Earlier planning documents contain superseded rules; V0.3 and the latest walkthrough take precedence.
 
 ## Common conventions
 
@@ -49,10 +49,10 @@ Successful responses use the resource or documented result directly; 204 has no 
 | 04 | [Catalogue](04-catalogue.md) | Reviewed | 17 |
 | 05 | [Purchase offers](05-purchase-offers.md) | Reviewed | 6 |
 | 06 | [Inventory](06-inventory.md) | Reviewed | 8 |
-| 07 | [Procurement](07-procurement.md) | Reviewed | 19 |
+| 07 | [Procurement](07-procurement.md) | M6 lifecycle approved | 19 |
 | 08 | [Pricing](08-pricing.md) | Approved for M3 | 10 |
 | 09 | [Checkout](09-checkout.md) | Approved for M4 | 2 |
-| 10 | [Orders](10-orders.md) | Approved for M4; staged by milestone | 10 |
+| 10 | [Orders](10-orders.md) | M4 and M6 fulfilment approved | 10 |
 | 11 | [Payments](11-payments.md) | Approved for M5 | 6 |
 | 12 | [Refunds](12-refunds.md) | Proposed | 8 |
 | 13 | [MOQ rollovers](13-rollovers.md) | Proposed | 8 |

@@ -57,3 +57,5 @@ Static incoming route must be registered ahead of dynamic variant route. Cumulat
 ## M3 implementation decision (owner-approved)
 
 The MVP uses structured audit records as its stock movement history. Adjustments and cumulative receipts record quantities before and after, the applied difference, reason where applicable, and actor. Stock mutations lock the relevant PostgreSQL rows. A repeated cumulative receipt applies a zero difference and cannot add stock twice. No dedicated movement ledger is introduced.
+
+M6 owner approval: customer-allocated procurement goods use cumulative per-variant batch receipts separate from `incoming_stock`, which remains additional unallocated inventory. Partial receipts are recorded and flagged for review. No customer allocation or READY transition occurs until all frozen batch obligations are physically present. Repeated cumulative receipts cannot create additional goods or increase available stock.

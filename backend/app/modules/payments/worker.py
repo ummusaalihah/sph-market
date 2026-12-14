@@ -5,9 +5,23 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ProviderUnavailableError
+from app.modules.audit.service import record_audit
+from app.modules.orders.models import Order
 from app.modules.payments.models import Payment, WebhookInbox
 from app.modules.payments.provider import PaymentProvider
 from app.modules.payments.service import apply_verified_result
+from app.modules.procurement.models import ProcurementBatch
+
+
+async def _flag_expired_unresolved(session: AsyncSession, payment: Payment) -> None:
+    if payment.reconcile_attempts < 5 or payment.requires_review:
+        return
+    order = await session.get(Order, payment.order_id)
+    batch = await session.get(ProcurementBatch, order.batch_id) if order and order.batch_id else None
+    if batch and batch.closes_at <= datetime.now(UTC):
+        payment.requires_review = True
+        payment.reconciliation_reason = "unresolved_at_batch_deadline"
+        await record_audit(session, actor_type="system", action="payments.reconciliation_review", entity_type="payments", entity_id=str(payment.id), new_values={"requires_review": True, "reason": payment.reconciliation_reason})
 
 
 async def _finish(session: AsyncSession, identifier, status: str, error_code: str | None = None, proof=None) -> None:
@@ -90,11 +104,14 @@ async def reconcile_pending_payment(session: AsyncSession, provider: PaymentProv
         payment = await session.scalar(select(Payment).where(Payment.id == payment_id).with_for_update().execution_options(populate_existing=True))
         payment.reconcile_lease_until = None
         payment.next_reconcile_at = datetime.now(UTC) + timedelta(seconds=min(3600, 2 ** min(attempts, 10)))
+        await _flag_expired_unresolved(session, payment)
         await session.commit()
         return 1
     payment = await apply_verified_result(session, payment_id, proof)
     payment = await session.scalar(select(Payment).where(Payment.id == payment_id).with_for_update().execution_options(populate_existing=True))
     payment.reconcile_lease_until = None
     payment.next_reconcile_at = datetime.now(UTC) + timedelta(seconds=60) if payment.status == "pending" else None
+    if payment.status == "pending":
+        await _flag_expired_unresolved(session, payment)
     await session.commit()
     return 1

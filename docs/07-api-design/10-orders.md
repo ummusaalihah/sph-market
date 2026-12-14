@@ -1,6 +1,6 @@
 # 10. Orders API
 
-Version 0.1 · 2026-12-13 · Approved for M4 by owner; later lifecycle operations remain for M5/M6
+Version 0.2 · 2026-12-14 · M4 contract and M6 fulfilment routes approved by owner
 
 [Master API reference](README.md)
 
@@ -63,3 +63,5 @@ Customer cancellation remains privately requested, not self-service, based on ea
 Owner-approved public tracking limit: 10 attempts per 15 minutes per IP by default, configurable. The database counter is incremented atomically and returns 429 with `Retry-After` when exceeded. Invalid reference or phone combinations return the same generic 404. Tracking rate-limit records contain no raw credentials.
 
 M4 permissions granted to worker and owner: `customers.read`, `customers.update`, `customers.orders.read`, `orders.read`, `orders.create`, `orders.update`, and `orders.fulfil`. `orders.cancel.paid` is owner-only. Permissions are provisioned idempotently for existing roles. M4 routes enforce the permissions they use; later milestone routes must enforce the remaining grants when implemented.
+
+M6 approval: `READY` records that all applicable goods are physically available, including for an order with an outstanding balance. Collection or delivery completion requires provider-verified full payment. Orders in a partially received batch remain unready until the finalized batch obligations are physically available. Authorized staff use the approved fulfilment-method, ready, complete and bulk-status routes; each successful transition is audited. Pickup-to-delivery changes do not recalculate historical order totals because local delivery charges remain private. Refunds, paid cancellation and rollovers remain assigned to later milestones.

@@ -1131,3 +1131,7 @@ not yet been implemented or tested.
 - MOQ time inheritance and removal of qualified_at follow the walkthrough recommendation; refund rejection timestamps and payment reconciliation actors remain in audit records.
 - Proposed implementation choices: JSON allocations on rollovers (weaker native referential integrity than a join table), replacement order semantics, deposit rounding up, and string audit entity IDs for the integer settings singleton. These require validation.
 - The unresolved business rules remain open rather than silently assumed. No migrations or integration tests have been executed.
+
+## M6 approved implementation additions (2026-12-14)
+
+The owner approved `moq_campaigns.qualification_mode` with `pooled` and `single_buyer` values, default `pooled`. It is immutable after campaign opening, as is `min_quantity`. `orders.procurement_qualified_at` records inclusion in a finalized procurement commitment. `procurement_lines` freezes eligible quantities by batch, campaign, offer and variant at closure. `procurement_receipts` records cumulative customer-allocated supplier receipts by batch and variant, with required and received quantities and shortage review state. These receipts never increase general available inventory; `incoming_stock` remains for additional unallocated goods. The M6 migration implements these additions without changing historical order prices or payment records.

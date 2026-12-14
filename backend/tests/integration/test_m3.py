@@ -410,7 +410,15 @@ async def test_batch_close_does_not_guess_moq_qualification(m2_session):
     )
     session.add(campaign)
     await session.flush()
-    with pytest.raises(ValueError, match="payment-based qualification"):
+    batch.closes_at = datetime.now(UTC) + timedelta(days=1)
+    await session.flush()
+    with pytest.raises(ValueError, match="expired"):
         await close_batch(session, batch.id, user.id)
     assert batch.status == "open"
     assert campaign.status == "open"
+    batch.closes_at = datetime.now(UTC) - timedelta(days=1)
+    await session.flush()
+    await close_batch(session, batch.id, user.id)
+    assert batch.status == "closed"
+    assert campaign.status == "unsuccessful"
+    assert campaign.finalized_quantity == 0

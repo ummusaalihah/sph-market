@@ -1,4 +1,5 @@
 # ruff: noqa: B008
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -10,6 +11,11 @@ from app.core.exceptions import ResourceNotFoundError
 from app.db.session import get_db
 from app.modules.catalogue.router import staff_permission
 from app.modules.identity.models import User
+from app.modules.orders.fulfilment import (
+    change_fulfilment_method,
+    complete_order,
+    mark_order_ready,
+)
 from app.modules.orders.models import Order, OrderItem
 from app.modules.orders.schemas import OrderRequest, QuoteRequest
 from app.modules.orders.service import (
@@ -27,6 +33,28 @@ class TrackRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reference: str = Field(min_length=32, max_length=32)
     phone_number: str = Field(min_length=8, max_length=32)
+
+
+class VersionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class FulfilmentMethodRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fulfilment_method: Literal["pickup", "delivery"]
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class BulkLine(BaseModel):
+    id: UUID
+    expected_version: int = Field(ge=1)
+
+
+class BulkStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_status: Literal["ready", "completed"]
+    items: list[BulkLine] = Field(min_length=1, max_length=100)
 
 
 async def enforce_limit(request: Request, session: AsyncSession, action: str) -> None:
@@ -186,3 +214,44 @@ async def get_order(
             for item in items
         ],
     }
+
+
+@router.post("/admin/orders/bulk-status")
+async def bulk_status(payload: BulkStatus, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("orders.fulfil"))):
+    results = []
+    for item in payload.items:
+        try:
+            operation = mark_order_ready if payload.target_status == "ready" else complete_order
+            order = await operation(session, item.id, user.id, item.expected_version)
+            results.append({"id": item.id, "status": order.status, "version": order.version})
+        except ValueError as exc:
+            await session.rollback()
+            results.append({"id": item.id, "error": str(exc)})
+    return {"results": results}
+
+
+@router.patch("/admin/orders/{identifier}/fulfilment")
+async def change_fulfilment_route(identifier: UUID, payload: FulfilmentMethodRequest, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("orders.update"))):
+    try:
+        order = await change_fulfilment_method(session, identifier, payload.fulfilment_method, user.id, payload.expected_version)
+        return {"id": order.id, "fulfilment_method": order.fulfilment_method, "version": order.version}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/admin/orders/{identifier}/ready")
+async def ready_order_route(identifier: UUID, payload: VersionRequest | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("orders.fulfil"))):
+    try:
+        order = await mark_order_ready(session, identifier, user.id, payload.expected_version if payload else None)
+        return {"id": order.id, "status": order.status, "version": order.version}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/admin/orders/{identifier}/complete")
+async def complete_order_route(identifier: UUID, payload: VersionRequest | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("orders.fulfil"))):
+    try:
+        order = await complete_order(session, identifier, user.id, payload.expected_version if payload else None)
+        return {"id": order.id, "status": order.status, "version": order.version}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc

@@ -12,12 +12,22 @@ from app.modules.catalogue.router import staff_permission
 from app.modules.catalogue.service import get_required, mutate
 from app.modules.identity.dependencies import require_permission
 from app.modules.identity.models import User
-from app.modules.procurement.models import MoqCampaign, ProcurementBatch
+from app.modules.orders.models import Order
+from app.modules.procurement.models import (
+    MoqCampaign,
+    ProcurementBatch,
+    ProcurementLine,
+    ProcurementReceipt,
+)
 from app.modules.procurement.service import (
+    campaign_progress,
     cancel_batch,
     cancel_campaign,
     close_batch,
     open_batch,
+    procure_batch,
+    record_arrival,
+    ship_batch,
 )
 
 router = APIRouter(tags=["procurement"])
@@ -47,6 +57,7 @@ class CampaignCreate(Input):
     batch_id: UUID
     name: str = Field(min_length=1, max_length=150)
     min_quantity: int = Field(gt=0)
+    qualification_mode: str = Field(default="pooled", pattern="^(pooled|single_buyer)$")
     description: str | None = None
     terms: str | None = None
 
@@ -54,12 +65,26 @@ class CampaignCreate(Input):
 class CampaignPatch(Input):
     name: str | None = Field(default=None, min_length=1, max_length=150)
     min_quantity: int | None = Field(default=None, gt=0)
+    qualification_mode: str | None = Field(default=None, pattern="^(pooled|single_buyer)$")
     description: str | None = None
     terms: str | None = None
 
 
 class Cancellation(Input):
     reason: str = Field(min_length=1)
+
+
+class ShipRequest(Input):
+    estimated_arrival_at: AwareDatetime | None = None
+
+
+class ArrivalLine(Input):
+    variant_id: UUID
+    cumulative_quantity: int = Field(ge=0)
+
+
+class ArrivalRequest(Input):
+    receipts: list[ArrivalLine] = Field(min_length=1)
 
 
 def output(value):
@@ -121,7 +146,9 @@ async def edit_batch(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("batches.update")),
 ):
-    batch = await get_required(session, ProcurementBatch, identifier)
+    batch = await session.scalar(select(ProcurementBatch).where(ProcurementBatch.id == identifier).with_for_update().execution_options(populate_existing=True))
+    if batch is None:
+        raise HTTPException(404)
     if (
         batch.status != "draft"
         or payload.closes_at is not None
@@ -184,7 +211,8 @@ async def campaign(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("moq_campaigns.read")),
 ):
-    return output(await get_required(session, MoqCampaign, identifier))
+    row = await get_required(session, MoqCampaign, identifier)
+    return {**output(row), **await campaign_progress(session, row)}
 
 
 @router.post("/admin/moq-campaigns", status_code=201)
@@ -194,7 +222,9 @@ async def add_campaign(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("moq_campaigns.manage")),
 ):
-    batch = await get_required(session, ProcurementBatch, payload.batch_id)
+    batch = await session.scalar(select(ProcurementBatch).where(ProcurementBatch.id == payload.batch_id).with_for_update().execution_options(populate_existing=True))
+    if batch is None:
+        raise HTTPException(404)
     if batch.status not in ("draft", "open") or batch.closes_at <= datetime.now(UTC):
         raise HTTPException(409)
     return output(
@@ -217,7 +247,9 @@ async def edit_campaign(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("moq_campaigns.manage")),
 ):
-    campaign = await get_required(session, MoqCampaign, identifier)
+    campaign = await session.scalar(select(MoqCampaign).where(MoqCampaign.id == identifier).with_for_update().execution_options(populate_existing=True))
+    if campaign is None:
+        raise HTTPException(404)
     if campaign.status != "draft":
         raise HTTPException(409)
     return output(
@@ -240,8 +272,11 @@ async def open_campaign(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("moq_campaigns.manage")),
 ):
-    campaign = await get_required(session, MoqCampaign, identifier)
-    batch = await get_required(session, ProcurementBatch, campaign.batch_id)
+    parent_id = await session.scalar(select(MoqCampaign.batch_id).where(MoqCampaign.id == identifier))
+    if parent_id is None:
+        raise HTTPException(404)
+    batch = await session.scalar(select(ProcurementBatch).where(ProcurementBatch.id == parent_id).with_for_update().execution_options(populate_existing=True))
+    campaign = await session.scalar(select(MoqCampaign).where(MoqCampaign.id == identifier).with_for_update().execution_options(populate_existing=True))
     if (
         campaign.status != "draft"
         or batch.status != "open"
@@ -285,5 +320,55 @@ async def cancel_campaign_route(
         return output(
             await cancel_campaign(session, identifier, payload.reason, user.id)
         )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/admin/batches/{identifier}/orders")
+async def batch_orders(identifier: UUID, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("batches.read"))):
+    await get_required(session, ProcurementBatch, identifier)
+    rows = (await session.scalars(select(Order).where(Order.batch_id == identifier).order_by(Order.created_at, Order.id))).all()
+    return [{"id": row.id, "reference": row.reference, "status": row.status, "purchase_type": row.purchase_type, "procurement_qualified_at": row.procurement_qualified_at} for row in rows]
+
+
+@router.get("/admin/batches/{identifier}/items")
+async def batch_items(identifier: UUID, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("batches.read"))):
+    batch = await get_required(session, ProcurementBatch, identifier)
+    lines = (await session.scalars(select(ProcurementLine).where(ProcurementLine.batch_id == identifier).order_by(ProcurementLine.variant_id, ProcurementLine.offer_id))).all()
+    receipts = (await session.scalars(select(ProcurementReceipt).where(ProcurementReceipt.batch_id == identifier))).all()
+    received = {row.variant_id: row for row in receipts}
+    return {"batch_id": identifier, "shipping_method": batch.shipping_method, "status": batch.status, "items": [{"variant_id": line.variant_id, "offer_id": line.offer_id, "campaign_id": line.campaign_id, "quantity": line.quantity, "received_quantity": received[line.variant_id].received_quantity if line.variant_id in received else 0, "shortage_quantity": max(0, received[line.variant_id].required_quantity - received[line.variant_id].received_quantity) if line.variant_id in received else line.quantity, "requires_review": received[line.variant_id].requires_review if line.variant_id in received else False} for line in lines]}
+
+
+@router.get("/admin/moq-campaigns/{identifier}/orders")
+async def campaign_orders(identifier: UUID, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("moq_campaigns.read"))):
+    await get_required(session, MoqCampaign, identifier)
+    rows = (await session.scalars(select(Order).where(Order.moq_campaign_id == identifier).order_by(Order.created_at, Order.id))).all()
+    return [{"id": row.id, "reference": row.reference, "status": row.status, "procurement_qualified_at": row.procurement_qualified_at} for row in rows]
+
+
+@router.post("/admin/batches/{identifier}/procure")
+async def procure_batch_route(identifier: UUID, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("batches.procure"))):
+    try:
+        return output(await procure_batch(session, identifier, user.id))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/admin/batches/{identifier}/ship")
+async def ship_batch_route(identifier: UUID, payload: ShipRequest | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("batches.ship"))):
+    try:
+        return output(await ship_batch(session, identifier, user.id, payload.estimated_arrival_at if payload else None))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/admin/batches/{identifier}/arrive")
+async def arrive_batch_route(identifier: UUID, payload: ArrivalRequest, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("batches.arrive"))):
+    cumulative = {line.variant_id: line.cumulative_quantity for line in payload.receipts}
+    if len(cumulative) != len(payload.receipts):
+        raise HTTPException(422, "Duplicate receipt variant")
+    try:
+        return output(await record_arrival(session, identifier, cumulative, user.id))
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc

@@ -34,6 +34,8 @@ EXPECTED_TABLES = {
     "payments",
     "payment_initializations",
     "payment_webhook_inbox",
+    "procurement_lines",
+    "procurement_receipts",
 }
 BACKEND_ROOT = Path(__file__).parents[2]
 

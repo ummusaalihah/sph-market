@@ -1,6 +1,6 @@
 # 07. Procurement API
 
-Version 0.1 · 2026-12-11 · Reviewed in conversation; consolidated
+Version 0.2 · 2026-12-14 · M6 lifecycle and permissions approved by owner
 
 [Master API reference](README.md)
 
@@ -67,3 +67,11 @@ procurement_batches, moq_campaigns, purchase_offers, orders, order_items, incomi
 Supplier shortages, variant pooling and late payments at expiration remain unresolved. Restrict commercial changes after commitments; do not silently change customer terms.
 
 M3 implementation boundary: an expired batch with an open MOQ campaign cannot be finalized until payment-based eligible order quantities are available in the later purchasing/payment milestones. M3 does not assume an open campaign failed merely because its qualifying orders are not yet represented. Draft campaigns may be cancelled when the parent batch closes.
+
+## M6 owner-approved decisions
+
+- Each campaign has `qualification_mode` (`pooled` by default, or `single_buyer`). Pooled mode sums payment-qualified quantities across variants within that campaign only. Single-buyer mode requires one eligible customer order to independently meet the minimum. Mode and minimum become immutable after opening.
+- An order qualifies only through accepted provider-verified payments meeting its snapshotted initial payment threshold, with provider-confirmed payment time at or before the batch deadline. Pending attempts must be reconciled before finalization. Persistently unresolved attempts are flagged for owner review; late successful receipts stay in financial reconciliation and never change frozen procurement quantities.
+- Closure freezes eligible offer, variant and campaign quantities. An expired campaign with zero eligible quantity finalizes unsuccessful. A worker may close expired batches using the same transactional service as staff.
+- Staff confirms procurement, shipment and cumulative per-variant arrivals through the documented routes. Partial supplier receipts stay in review; customer goods remain allocated outside general available stock. No customer receives priority during a shortage. READY requires physical availability of all finalized batch obligations; full verified payment is required for collection or completion.
+- `batches.procure`, `batches.ship` and `batches.arrive` are granted to owner and worker idempotently. Existing `batches.close`, `batches.read`, `moq_campaigns.read` and `moq_campaigns.manage` assignments remain in force.

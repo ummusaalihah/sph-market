@@ -17,6 +17,7 @@ from app.modules.orders.models import Order, OrderItem
 from app.modules.orders.service import fingerprint, money
 from app.modules.payments.models import Payment, PaymentInitialization
 from app.modules.payments.provider import PaymentProvider, VerificationResult
+from app.modules.procurement.models import ProcurementBatch
 
 CENT = Decimal("0.01")
 
@@ -80,6 +81,10 @@ async def initialize_payment(session: AsyncSession, order_reference: str, phone:
         return _initialization_output(payment, previous)
     if order.status not in {"pending", "confirmed", "procured", "in_transit", "ready"} or (order.status == "pending" and order.quote_expires_at <= datetime.now(UTC)):
         raise ConflictError("Order is not eligible for payment")
+    if order.batch_id and order.status == "pending":
+        batch = await session.get(ProcurementBatch, order.batch_id)
+        if batch is None or batch.status != "open" or batch.closes_at <= datetime.now(UTC):
+            raise ConflictError("Procurement payment window has closed")
     if await session.scalar(select(Payment.id).where(Payment.order_id == order.id, (Payment.status == "pending") | (Payment.requires_review.is_(True)))):
         raise ConflictError("An existing payment attempt must be resolved first")
     credited = await credited_amount(session, order.id)
@@ -134,7 +139,9 @@ async def apply_verified_result(session: AsyncSession, payment_id: UUID, proof: 
         if payment.status != "successful":
             payment.status = proof.status
             payment.verified_at = now
-            await record_audit(session, actor_type="system", action="payments.verify", entity_type="payments", entity_id=str(payment.id), old_values={"status": previous_status}, new_values={"status": payment.status})
+            payment.requires_review = False
+            payment.reconciliation_reason = None
+            await record_audit(session, actor_type="system", action="payments.verify", entity_type="payments", entity_id=str(payment.id), old_values={"status": previous_status}, new_values={"status": payment.status, "requires_review": False})
             await session.commit()
         return payment
     if proof.status != "success":
@@ -160,6 +167,7 @@ async def apply_verified_result(session: AsyncSession, payment_id: UUID, proof: 
         duplicate = None
     items = (await session.scalars(select(OrderItem).where(OrderItem.order_id == order.id).order_by(OrderItem.id).with_for_update())).all()
     credited = await credited_amount(session, order.id)
+    batch = await session.get(ProcurementBatch, order.batch_id) if order.batch_id else None
     reason = None
     if proof.reference != payment.reference:
         reason = "reference_mismatch"
@@ -175,6 +183,14 @@ async def apply_verified_result(session: AsyncSession, payment_id: UUID, proof: 
         reason = "amount_mismatch"
     elif order.financial_version != payment.financial_version:
         reason = "stale_financial_version"
+    elif batch and batch.status == "cancelled":
+        reason = "batch_cancelled"
+    elif batch and order.status == "pending" and batch.status in {"closed", "procured", "in_transit", "arrived"}:
+        reason = "batch_finalized"
+    elif batch and order.status == "pending" and proof.paid_at is not None and proof.paid_at > batch.closes_at:
+        reason = "late_batch_payment"
+    elif batch and order.status == "pending" and payment.provider == "paystack" and proof.paid_at is None:
+        reason = "missing_provider_payment_time"
     elif order.status == "pending" and now > order.quote_expires_at and (proof.paid_at is None or proof.paid_at > order.quote_expires_at):
         reason = "late_payment"
     elif order.status not in {"pending", "confirmed", "procured", "in_transit", "ready"}:

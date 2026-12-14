@@ -96,6 +96,8 @@ class PaystackPaymentProvider:
         if paid_at:
             try:
                 paid_at = datetime.fromisoformat(paid_at)
+                if paid_at.utcoffset() is None:
+                    raise ValueError("Provider payment time has no timezone")
             except (TypeError, ValueError) as exc:
                 raise ProviderUnavailableError("Payment provider returned invalid payment time") from exc
         return VerificationResult(

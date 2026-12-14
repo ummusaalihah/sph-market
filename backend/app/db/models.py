@@ -7,7 +7,12 @@ from app.modules.offers.models import PurchaseOffer
 from app.modules.orders.models import CheckoutRequest, Order, OrderItem, PublicRateLimit
 from app.modules.payments.models import Payment, PaymentInitialization, WebhookInbox
 from app.modules.pricing.models import CurrencySettings, ExchangeRate
-from app.modules.procurement.models import MoqCampaign, ProcurementBatch
+from app.modules.procurement.models import (
+    MoqCampaign,
+    ProcurementBatch,
+    ProcurementLine,
+    ProcurementReceipt,
+)
 from app.modules.settings.models import BusinessSettings
 
 __all__ = [
@@ -26,6 +31,8 @@ __all__ = [
     "PaymentInitialization",
     "Permission",
     "ProcurementBatch",
+    "ProcurementLine",
+    "ProcurementReceipt",
     "Product",
     "ProductImage",
     "ProductVariant",
