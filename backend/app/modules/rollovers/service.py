@@ -12,6 +12,7 @@ from app.core.exceptions import ConflictError, ResourceNotFoundError
 from app.modules.audit.service import record_audit
 from app.modules.customers.schemas import normalize_phone
 from app.modules.notifications.service import queue_event
+from app.modules.offers.models import PurchaseOffer
 from app.modules.orders.models import Order, OrderItem
 from app.modules.orders.schemas import CheckoutItem, QuoteRequest
 from app.modules.orders.service import calculate_groups, fingerprint, money
@@ -79,6 +80,50 @@ async def _source_terms(session: AsyncSession, order: Order) -> dict:
     }
 
 
+async def _financial_snapshot(
+    session: AsyncSession, source: Order, group: dict, expires_at: datetime
+) -> dict:
+    sources = await available_payment_sources(session, source.id)
+    available = sum((amount for _, amount in sources), Decimal(0))
+    proposed = Decimal(group["total_amount"])
+    transfer = min(available, proposed)
+    offer_ids = sorted((UUID(item["offer_id"]) for item in group["items"]), key=str)
+    offer_rows = (
+        await session.scalars(select(PurchaseOffer).where(PurchaseOffer.id.in_(offer_ids)))
+    ).all()
+    if len(offer_rows) != len(offer_ids):
+        raise ConflictError("Destination offers changed")
+    pricing_revision = fingerprint(
+        [
+            source.financial_version,
+            sorted(
+                (str(offer.id), offer.price_updated_at.isoformat())
+                for offer in offer_rows
+            ),
+        ]
+    )
+    return {
+        "original_order_value": money(source.total_amount),
+        "proposed_order_value": money(proposed),
+        "eligible_transferred_payment": money(transfer),
+        "outstanding_balance": money(proposed - transfer),
+        "excess_refundable_amount": money(available - transfer),
+        "currency": source.currency,
+        "pricing_revision": pricing_revision,
+        "expires_at": expires_at.isoformat(),
+    }
+
+
+async def _validate_financial_snapshot(
+    session: AsyncSession, source: Order, rollover: OrderRollover, group: dict
+) -> None:
+    expected = rollover.offered_terms_snapshot.get("financial_snapshot")
+    if expected is None or expected != await _financial_snapshot(
+        session, source, group, rollover.expires_at
+    ):
+        raise ConflictError("Rollover financial terms changed; request a new proposal")
+
+
 async def propose_rollover(
     session: AsyncSession,
     source_id: UUID,
@@ -124,6 +169,7 @@ async def propose_rollover(
         "group": group,
         "offer_lines": offer_lines,
         "customer_id": str(source.customer_id),
+        "financial_snapshot": await _financial_snapshot(session, source, group, expires_at),
     }
     signature = fingerprint([str(source.id), previous, offered, expires_at.isoformat()])
     rollover = OrderRollover(
@@ -170,6 +216,12 @@ async def guest_rollover(
         phone = normalize_phone(phone)
     except ValueError as exc:
         raise ResourceNotFoundError("Rollover not found") from exc
+    source_id = await session.scalar(
+        select(OrderRollover.source_order_id).where(OrderRollover.id == rollover_id)
+    )
+    if source_id is None:
+        raise ResourceNotFoundError("Rollover not found")
+    source = await lock_order(session, source_id)
     rollover = await session.scalar(
         select(OrderRollover)
         .where(OrderRollover.id == rollover_id)
@@ -178,7 +230,6 @@ async def guest_rollover(
     )
     if rollover is None:
         raise ResourceNotFoundError("Rollover not found")
-    source = await session.get(Order, rollover.source_order_id)
     if source.reference != source_reference.upper() or source.customer_phone != phone:
         raise ResourceNotFoundError("Rollover not found")
     if action == "lookup":
@@ -190,6 +241,15 @@ async def guest_rollover(
     if action == "accepted":
         if fingerprint_value != rollover.proposal_fingerprint:
             raise ConflictError("Rollover terms changed")
+        group = await _current_offer(
+            session,
+            rollover.destination_campaign_id,
+            rollover.offered_terms_snapshot["offer_lines"],
+            source.fulfilment_method,
+        )
+        if group != rollover.offered_terms_snapshot["group"]:
+            raise ConflictError("Destination purchase terms changed")
+        await _validate_financial_snapshot(session, source, rollover, group)
         rollover.status = "accepted"
         rollover.accepted_at = datetime.now(UTC)
     elif action == "declined":
@@ -231,6 +291,17 @@ async def lookup_rollover(
     )
     if row is None:
         raise ResourceNotFoundError("Rollover not found")
+    if row.status == "pending" and row.offered_terms_snapshot.get("financial_snapshot"):
+        if row.expires_at <= datetime.now(UTC):
+            raise ConflictError("Rollover proposal is no longer available")
+        source = await lock_order(session, row.source_order_id)
+        group = await _current_offer(
+            session, row.destination_campaign_id,
+            row.offered_terms_snapshot["offer_lines"], source.fulfilment_method,
+        )
+        if group != row.offered_terms_snapshot["group"]:
+            raise ConflictError("Destination purchase terms changed")
+        await _validate_financial_snapshot(session, source, row, group)
     return row
 
 
@@ -276,6 +347,7 @@ async def complete_rollover(
         or Decimal(group["total_amount"]) != rollover.offered_total_amount
     ):
         raise ConflictError("Destination purchase terms changed")
+    await _validate_financial_snapshot(session, source, rollover, group)
     batch = await session.get(ProcurementBatch, UUID(group["batch_id"]))
     sources = await available_payment_sources(session, source.id)
     available = sum((amount for _, amount in sources), Decimal(0))

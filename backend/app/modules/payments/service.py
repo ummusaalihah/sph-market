@@ -17,12 +17,53 @@ from app.modules.notifications.service import queue_event
 from app.modules.orders.models import Order, OrderItem
 from app.modules.orders.service import fingerprint, money
 from app.modules.payments.models import Payment, PaymentInitialization
-from app.modules.payments.provider import PaymentProvider, VerificationResult
+from app.modules.payments.provider import (
+    MockPaymentProvider,
+    PaymentProvider,
+    VerificationResult,
+)
 from app.modules.procurement.models import MoqCampaign, ProcurementBatch
 from app.modules.refunds.models import Refund, RefundTransaction
 from app.modules.rollovers.models import OrderRollover
 
 CENT = Decimal("0.01")
+
+
+async def set_mock_outcome(
+    session: AsyncSession,
+    provider: MockPaymentProvider,
+    order_reference: str,
+    phone: str,
+    payment_reference: str,
+    outcome: str,
+) -> dict:
+    try:
+        phone = normalize_phone(phone)
+    except ValueError as exc:
+        raise ResourceNotFoundError("Order not found") from exc
+    payment = await session.scalar(
+        select(Payment)
+        .join(Order, Order.id == Payment.order_id)
+        .where(
+            Order.reference == order_reference.upper(),
+            Order.customer_phone == phone,
+            Payment.reference == payment_reference,
+            Payment.provider == "mock",
+            Payment.status == "pending",
+        )
+    )
+    if payment is None:
+        raise ResourceNotFoundError("Order not found")
+    proof = VerificationResult(
+        reference=payment.reference,
+        status="success" if outcome == "successful" else outcome,
+        amount_kobo=amount_to_kobo(payment.amount) if outcome == "successful" else None,
+        currency=payment.currency,
+        transaction_id=f"mock-{payment.reference}" if outcome == "successful" else None,
+        paid_at=datetime.now(UTC) if outcome == "successful" else None,
+    )
+    provider.set_verification(payment.reference, proof)
+    return {"payment_reference": payment.reference, "outcome": outcome}
 
 
 def amount_to_kobo(amount: Decimal) -> int:

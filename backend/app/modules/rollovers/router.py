@@ -56,6 +56,7 @@ def present(row: OrderRollover, *, guest: bool = False) -> dict:
         "destination_campaign_id": row.destination_campaign_id,
         "offered_total_amount": money(row.offered_total_amount),
         "offered_terms_snapshot": row.offered_terms_snapshot["group"],
+        "financial_snapshot": row.offered_terms_snapshot.get("financial_snapshot"),
         "previous_terms_snapshot": row.previous_terms_snapshot,
         "proposal_fingerprint": row.proposal_fingerprint,
         "expires_at": row.expires_at,

@@ -1,17 +1,17 @@
 export interface Category { id: string; slug: string; name: string; description: string | null }
 export interface Product { id: string; slug: string; name: string; description: string | null; category_id: string | null }
 export interface Variant { id: string; name: string; sku: string; attributes: Record<string, string> }
-export interface Offer { id: string; variant_id: string; purchase_type: "in_stock" | "preorder" | "moq"; selling_price: string; shipping_fee: string; min_order_quantity: number; batch_id: string | null; moq_campaign_id: string | null }
+export interface Offer { id: string; variant_id: string; purchase_type: "in_stock" | "preorder" | "moq"; selling_price: string; shipping_fee: string; min_order_quantity: number; batch_id: string | null; moq_campaign_id: string | null; closes_at?: string | null; estimated_arrival_at?: string | null; shipping_method?: string | null; moq_min_quantity?: number | null; moq_qualification_mode?: "pooled" | "single_buyer" | null }
 export interface ProductImage { id: string; variant_id: string | null; image_url: string; alt_text: string | null; sort_order: number }
 export interface ProductDetail extends Product { variants: Variant[]; images: ProductImage[]; offers: Offer[] }
 export interface Page<T> { items: T[]; total: number; limit: number; offset: number }
-export interface CartLine { offerId: string; productSlug: string; productName: string; variantId: string; variantName: string; purchaseType: Offer["purchase_type"]; unitPrice: string; unitShippingFee: string; quantity: number }
+export interface CartLine { offerId: string; productSlug: string; productName: string; variantId: string; variantName: string; purchaseType: Offer["purchase_type"]; unitPrice: string; unitShippingFee: string; quantity: number; imageUrl?: string }
 export interface QuoteItem { offer_id: string; variant_id: string; product_name: string; variant_name: string; quantity: number; unit_price: string; unit_shipping_fee: string; sku: string }
 export interface QuoteGroup { key: string; purchase_type: Offer["purchase_type"]; batch_id: string | null; moq_campaign_id: string | null; shipping_method: string | null; estimated_arrival_at: string | null; fulfilment_method: "pickup" | "delivery"; items: QuoteItem[]; subtotal: string; shipping_total: string; total_amount: string; required_initial_payment: string; deposit_percentage: string; refund_percentage: string }
 export interface Quote { groups: QuoteGroup[]; expires_at: string; quote_token: string }
 export interface CreatedOrder { id: string; reference: string; status: string; purchase_type: string; total_amount: string; required_initial_payment: string; currency: string; quote_expires_at: string }
 export interface CreatedOrders { orders: CreatedOrder[] }
-export interface TrackedOrder { reference: string; status: string; purchase_type: string; batch: { reference: string; shipping_method: string; estimated_arrival_at: string | null } | null; fulfilment_method: string; currency: string; subtotal: string; shipping_total: string; total_amount: string; required_initial_payment: string; paid_amount: string; outstanding_balance: string; items: { product_name: string; variant_name: string; variant_attributes: Record<string, string>; sku: string; quantity: number; unit_price: string; unit_shipping_fee: string }[] }
+export interface TrackedOrder { reference: string; status: string; purchase_type: string; batch: { reference: string; shipping_method: string; estimated_arrival_at: string | null } | null; fulfilment_method: string; currency: string; subtotal: string; shipping_total: string; total_amount: string; required_initial_payment: string; paid_amount: string; outstanding_balance: string; rollover_available: boolean; items: { product_name: string; variant_name: string; variant_attributes: Record<string, string>; sku: string; quantity: number; unit_price: string; unit_shipping_fee: string }[] }
 export interface PaymentInitialization { payment_reference: string; amount: string; currency: string; status: string; authorization_url: string }
 export interface PaymentVerification { payment_reference: string; payment_status: string; requires_review: boolean; status: string; paid_amount: string; outstanding_balance: string; currency: string }
 
@@ -46,5 +46,9 @@ export function estimatedLineTotal(line: CartLine): string {
   const cents = (value: string) => { const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value); return match ? BigInt(match[1]) * BigInt(100) + BigInt((match[2] ?? "").padEnd(2, "0")) : BigInt(0); };
   const amount = (cents(line.unitPrice) + cents(line.unitShippingFee)) * BigInt(line.quantity);
   return `${amount / BigInt(100)}.${String(amount % BigInt(100)).padStart(2, "0")}`;
+}
+export function estimatedCartTotal(lines: CartLine[]): string {
+  const cents = lines.reduce((sum, line) => { const [whole, fraction = ""] = estimatedLineTotal(line).split("."); return sum + BigInt(whole) * BigInt(100) + BigInt(fraction); }, BigInt(0));
+  return `${cents / BigInt(100)}.${String(cents % BigInt(100)).padStart(2, "0")}`;
 }
 export function paymentReturnReference(params: URLSearchParams) { return params.get("reference") ?? params.get("trxref") ?? ""; }

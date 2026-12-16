@@ -16,12 +16,17 @@ from app.modules.identity.models import User
 from app.modules.orders.models import Order
 from app.modules.orders.service import check_public_rate_limit, money
 from app.modules.payments.models import Payment
-from app.modules.payments.provider import PaymentProvider, select_payment_provider
+from app.modules.payments.provider import (
+    MockPaymentProvider,
+    PaymentProvider,
+    select_payment_provider,
+)
 from app.modules.payments.service import (
     apply_verified_result,
     credited_amount,
     initialize_payment,
     outstanding_balance,
+    set_mock_outcome,
 )
 
 router = APIRouter(tags=["payments"])
@@ -49,6 +54,10 @@ class PaymentVerify(Input):
     order_reference: str = Field(min_length=32, max_length=32)
     phone_number: str = Field(min_length=8, max_length=32)
     payment_reference: str = Field(min_length=8, max_length=100)
+
+
+class MockOutcome(PaymentVerify):
+    outcome: str = Field(pattern="^(successful|failed|pending)$")
 
 
 class Reconcile(Input):
@@ -99,6 +108,22 @@ async def guest_verify(payload: PaymentVerify, request: Request, session: AsyncS
     proof = await provider_for(request).verify(payload.payment_reference)
     payment = await apply_verified_result(session, payment_id, proof)
     return await safe_result(session, payment)
+
+
+@router.post("/payments/mock/outcome")
+async def guest_mock_outcome(payload: MockOutcome, request: Request, session: AsyncSession = Depends(get_db)):
+    config = request.app.state.settings
+    provider = request.app.state.payment_provider
+    if (
+        config.app_env != "development"
+        or config.payment_provider != "mock"
+        or not isinstance(provider, MockPaymentProvider)
+        or not request.client
+        or request.client.host not in {"127.0.0.1", "::1"}
+    ):
+        raise HTTPException(status_code=404)
+    await enforce_limit(request, session, "payment_verify")
+    return await set_mock_outcome(session, provider, payload.order_reference, payload.phone_number, payload.payment_reference, payload.outcome)
 
 
 @router.get("/admin/payments")

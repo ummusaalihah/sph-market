@@ -9,7 +9,7 @@ import { paymentReturnReference, paymentState, type PaymentVerification } from "
 import { publicError, verifyPayment } from "@/features/storefront/api";
 import { MoneyText, StoreContainer } from "@/features/storefront/ui";
 function ReturnContent() {
-  const params = useSearchParams(); const [reference, setReference] = useState(""), [phone, setPhone] = useState(""), [paymentRef, setPaymentRef] = useState(paymentReturnReference(params)), [pending, setPending] = useState(false), [result, setResult] = useState<PaymentVerification | null>(null), [error, setError] = useState<string | null>(null);
+  const params = useSearchParams(); const [reference, setReference] = useState(params.get("order") ?? ""), [phone, setPhone] = useState(""), [paymentRef, setPaymentRef] = useState(paymentReturnReference(params)), [pending, setPending] = useState(false), [result, setResult] = useState<PaymentVerification | null>(null), [error, setError] = useState<string | null>(null);
   const verifyMutation = useMutation({ mutationFn: ({ reference, phone, paymentRef }: { reference: string; phone: string; paymentRef: string }) => verifyPayment(reference, phone, paymentRef) });
   async function check(event: React.FormEvent) { event.preventDefault(); if (pending) return; setPending(true); setError(null); setResult(null); try { setResult(await verifyMutation.mutateAsync({ reference: reference.trim(), phone: phone.trim(), paymentRef: paymentRef.trim() })); } catch (failure) { setError(publicError(failure)); } finally { setPending(false); } }
   const confirmed = result && paymentState(result) === "verified"; const failed = result && paymentState(result) === "failed";

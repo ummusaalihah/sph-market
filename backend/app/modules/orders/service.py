@@ -456,6 +456,17 @@ async def track_order(session: AsyncSession, reference: str, phone: str) -> dict
     batch = (
         await session.get(ProcurementBatch, order.batch_id) if order.batch_id else None
     )
+    from app.modules.payments.service import credited_amount, outstanding_balance
+    from app.modules.rollovers.models import OrderRollover
+
+    credited = await credited_amount(session, order.id)
+    proposal = await session.scalar(
+        select(OrderRollover.id).where(
+            OrderRollover.source_order_id == order.id,
+            OrderRollover.status == "pending",
+            OrderRollover.expires_at > datetime.now(UTC),
+        )
+    )
     return {
         "reference": order.reference,
         "status": order.status,
@@ -477,8 +488,9 @@ async def track_order(session: AsyncSession, reference: str, phone: str) -> dict
                 Decimal("0.01"), rounding=ROUND_CEILING
             )
         ),
-        "paid_amount": "0.00",
-        "outstanding_balance": money(order.total_amount),
+        "paid_amount": money(credited),
+        "outstanding_balance": money(outstanding_balance(order.total_amount, credited)),
+        "rollover_available": proposal is not None,
         "items": [
             {
                 "product_name": item.product_name,
