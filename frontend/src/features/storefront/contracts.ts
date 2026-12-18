@@ -28,6 +28,11 @@ export function cartQuoteItems(lines: CartLine[]) { return lines.map(line => ({ 
 export function quoteExpired(expiresAt: string, now = Date.now()) { return !Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= now; }
 export function selectableGroupKeys(quote: Quote) { return quote.groups.map(group => group.key); }
 export function offersForVariant(detail: ProductDetail, variantId: string | undefined) { return variantId ? detail.offers.filter(offer => offer.variant_id === variantId) : []; }
+export function imagesForVariant(detail: ProductDetail, variantId: string | undefined) {
+  return detail.images
+    .filter(image => image.variant_id === null || image.variant_id === variantId)
+    .sort((a, b) => Number(b.variant_id === variantId) - Number(a.variant_id === variantId) || a.sort_order - b.sort_order);
+}
 export function lowestOffer(offers: Offer[]) {
   const cents = (value: string) => { const [whole, fraction = ""] = value.split("."); return BigInt(whole) * BigInt(100) + BigInt(fraction.padEnd(2, "0")); };
   return offers.reduce<Offer | undefined>((lowest, offer) => !lowest || cents(offer.selling_price) < cents(lowest.selling_price) ? offer : lowest, undefined);
@@ -52,3 +57,19 @@ export function estimatedCartTotal(lines: CartLine[]): string {
   return `${cents / BigInt(100)}.${String(cents % BigInt(100)).padStart(2, "0")}`;
 }
 export function paymentReturnReference(params: URLSearchParams) { return params.get("reference") ?? params.get("trxref") ?? ""; }
+export const PAYMENT_RETURN_CONTEXT_KEY = "sph-market-payment-return";
+export interface PaymentReturnContext { orderReference: string; phone: string; paymentReference: string }
+export function parsePaymentReturnContext(value: string | null, expectedPaymentReference: string): PaymentReturnContext | null {
+  if (!value) return null;
+  try {
+    const context: unknown = JSON.parse(value);
+    if (!context || typeof context !== "object") return null;
+    const candidate = context as Partial<PaymentReturnContext>;
+    if (typeof candidate.orderReference !== "string" || candidate.orderReference.length !== 32) return null;
+    if (typeof candidate.phone !== "string" || candidate.phone.length < 8 || candidate.phone.length > 32) return null;
+    if (candidate.paymentReference !== expectedPaymentReference) return null;
+    return { orderReference: candidate.orderReference, phone: candidate.phone, paymentReference: expectedPaymentReference };
+  } catch {
+    return null;
+  }
+}

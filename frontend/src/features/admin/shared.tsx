@@ -70,7 +70,17 @@ export function SearchBox({ value, onChange, placeholder = "Search" }: { value: 
 
 export function Status({ value }: { value: string | boolean | null | undefined }) {
   const label = typeof value === "boolean" ? (value ? "Active" : "Inactive") : value ?? "—";
-  return <span className="inline-block rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold capitalize text-slate-700">{String(label).replaceAll("_", " ")}</span>;
+  const status = typeof value === "boolean" ? (value ? "active" : "inactive") : (value ?? "").toLowerCase();
+  const tone = statusTone(status);
+  return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${tone}`}>{String(label).replaceAll("_", " ")}</span>;
+}
+
+export function statusTone(status: string): string {
+  if (["active", "approved", "successful", "verified", "delivered", "ready", "completed", "qualified", "clear"].includes(status)) return "bg-green-100 text-green-800";
+  if (["pending", "processing", "partially_processed", "needs_review", "requires_review", "awaiting_moq_resolution", "low_stock", "incomplete"].includes(status)) return "bg-amber-100 text-amber-800";
+  if (["failed", "rejected", "out_of_stock", "unavailable", "unsuccessful"].includes(status)) return "bg-red-100 text-red-800";
+  if (["open", "in_transit", "sent", "information"].includes(status)) return "bg-sky-100 text-sky-800";
+  return "bg-slate-100 text-slate-700";
 }
 
 export function DateText({ value }: { value: string | null | undefined }) {

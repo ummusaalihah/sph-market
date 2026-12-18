@@ -185,7 +185,7 @@ async def test_login_origin_failure_rate_limit_and_permissions(auth_client):
 
 async def test_rotation_reuse_and_absolute_expiry(auth_client, db_session_factory):
     await sign_in(auth_client)
-    original = auth_client.cookies.get("smh_refresh_token")
+    original = auth_client.cookies.get("sph_refresh_token")
     async with db_session_factory() as session:
         expiry = await session.scalar(select(RefreshToken.expires_at))
     assert (await auth_client.post("/api/v1/auth/refresh")).status_code == 200
@@ -195,7 +195,7 @@ async def test_rotation_reuse_and_absolute_expiry(auth_client, db_session_factor
         assert all(token.expires_at == expiry for token in tokens)
         assert sum(token.revoked_at is None for token in tokens) == 1
     response = await auth_client.post(
-        "/api/v1/auth/refresh", headers={"Cookie": "smh_refresh_token=" + original}
+        "/api/v1/auth/refresh", headers={"Cookie": "sph_refresh_token=" + original}
     )
     assert response.status_code == 401
     async with db_session_factory() as session:
@@ -208,12 +208,12 @@ async def test_rotation_reuse_and_absolute_expiry(auth_client, db_session_factor
 
 async def test_concurrent_refresh(auth_client):
     await sign_in(auth_client)
-    cookie = auth_client.cookies.get("smh_refresh_token")
+    cookie = auth_client.cookies.get("sph_refresh_token")
     results = await asyncio.gather(
         *[
             auth_client.post(
                 "/api/v1/auth/refresh",
-                headers={"Cookie": "smh_refresh_token=" + cookie},
+                headers={"Cookie": "sph_refresh_token=" + cookie},
             )
             for _ in range(2)
         ]

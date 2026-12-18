@@ -155,6 +155,9 @@ async def list_orders(
             .offset(offset)
         )
     ).all()
+    from app.modules.payments.service import credited_amount, outstanding_balance
+
+    credits = {row.id: await credited_amount(session, row.id) for row in rows}
     return {
         "items": [
             {
@@ -163,6 +166,9 @@ async def list_orders(
                 "status": row.status,
                 "purchase_type": row.purchase_type,
                 "total_amount": money(row.total_amount),
+                "currency": row.currency,
+                "paid_amount": money(credits[row.id]),
+                "outstanding_balance": money(outstanding_balance(row.total_amount, credits[row.id])),
                 "customer_name": row.customer_name,
                 "created_at": row.created_at,
             }
@@ -186,6 +192,9 @@ async def get_order(
     items = (
         await session.scalars(select(OrderItem).where(OrderItem.order_id == identifier))
     ).all()
+    from app.modules.payments.service import credited_amount, outstanding_balance
+
+    credited = await credited_amount(session, order.id)
     return {
         "id": order.id,
         "reference": order.reference,
@@ -202,6 +211,9 @@ async def get_order(
         "subtotal": money(order.subtotal),
         "shipping_total": money(order.shipping_total),
         "total_amount": money(order.total_amount),
+        "currency": order.currency,
+        "paid_amount": money(credited),
+        "outstanding_balance": money(outstanding_balance(order.total_amount, credited)),
         "required_deposit_percentage": money(order.required_deposit_percentage),
         "refund_percentage": money(order.refund_percentage),
         "quote_expires_at": order.quote_expires_at,

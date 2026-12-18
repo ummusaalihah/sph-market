@@ -1,4 +1,4 @@
-# SMH Market frontend
+# SPH Market frontend
 
 The frontend uses Next.js App Router, strict TypeScript, Tailwind CSS and local shadcn/ui style components. The backend is the sole authority for permissions, availability, pricing and payment state.
 

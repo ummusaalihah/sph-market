@@ -49,7 +49,7 @@ def test_default_settings(monkeypatch):
 
     settings = Settings(_env_file=None)
 
-    assert settings.app_name == "SMH Market"
+    assert settings.app_name == "SPH Market"
     assert settings.app_version == "0.1.0"
     assert settings.app_env == "development"
     assert settings.debug is False
@@ -64,3 +64,11 @@ def test_environment_precedence(monkeypatch, tmp_path):
     settings = Settings(_env_file=env_file)
 
     assert settings.debug is True
+
+def test_empty_optional_environment_value_uses_default(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("REFRESH_COOKIE_SECURE=\n")
+
+    settings = Settings(_env_file=env_file)
+
+    assert settings.refresh_cookie_secure is None

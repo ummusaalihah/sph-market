@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/lib/api/client";
 import { initializePayment, products, product, quoteCart, requiresRequote, trackOrder, verifyPayment } from "./api";
-import { cartAdd, cartQuoteItems, cartRemove, cartUpdate, checkoutKey, estimatedLineTotal, lowestOffer, offersForVariant, paymentReturnReference, paymentState, quoteExpired, selectableGroupKeys, type CartLine, type Offer, type ProductDetail, type Quote } from "./contracts";
+import { cartAdd, cartQuoteItems, cartRemove, cartUpdate, checkoutKey, estimatedLineTotal, lowestOffer, offersForVariant, parsePaymentReturnContext, paymentReturnReference, paymentState, quoteExpired, selectableGroupKeys, type CartLine, type Offer, type ProductDetail, type Quote } from "./contracts";
 const line: CartLine = { offerId: "offer-1", productSlug: "linen-bag", productName: "Linen bag", variantId: "variant-1", variantName: "Green", purchaseType: "in_stock", unitPrice: "100.25", unitShippingFee: "2.50", quantity: 1 };
 describe("public storefront contracts", () => {
   it("uses public catalogue endpoints without staff token or refresh", async () => {
@@ -46,5 +46,8 @@ describe("public storefront contracts", () => {
     const result = { payment_status: "successful", requires_review: false } as Parameters<typeof paymentState>[0];
     expect(paymentState(result)).toBe("verified"); expect(paymentState({ ...result, requires_review: true })).toBe("review"); expect(paymentState({ ...result, payment_status: "pending" })).toBe("pending"); expect(paymentState({ ...result, payment_status: "failed" })).toBe("failed");
     expect(paymentReturnReference(new URLSearchParams("trxref=PAY-123"))).toBe("PAY-123");
+    const context = JSON.stringify({ orderReference: "R".repeat(32), phone: "+2348012345678", paymentReference: "PAY-123" });
+    expect(parsePaymentReturnContext(context, "PAY-123")).toEqual({ orderReference: "R".repeat(32), phone: "+2348012345678", paymentReference: "PAY-123" });
+    expect(parsePaymentReturnContext(context, "PAY-OTHER")).toBeNull();
   });
 });

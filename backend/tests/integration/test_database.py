@@ -11,8 +11,8 @@ async def test_connects_to_expected_test_database(db_session: AsyncSession) -> N
     )
     database, user = result.one()
 
-    assert database == "smh_market_test"
-    assert user == "smh_market_test_user"
+    assert database == "sph_market_test"
+    assert user == "sph_market_test_user"
 
 
 async def test_database_sessions_are_independent(

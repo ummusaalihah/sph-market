@@ -1,0 +1,29 @@
+# Administrative development setup
+
+Apply the current Alembic migrations from `backend/`, bootstrap the initial owner with `uv run python -m scripts.bootstrap_owner --full-name ... --username ... --email ...`, then run `uv run python -m scripts.provision_permissions`. The unified provisioning command applies the approved M2 through M8 grants in order. It can be rerun without removing existing role assignments. Bootstrap is a one-time operation; provisioning requires the owner and worker roles to exist.
+
+Use a development database and mock providers for browser testing. The storefront demo seed is available with `uv run python -m scripts.seed_storefront_dev` only when the application is configured for local development, a `_dev` database, and the mock payment provider. It does not create staff credentials. Do not use the seed against production data.
+
+Inventory responses now include readable product, variant, SKU, and batch labels. `available_quantity` is already net of pending stock reservations. `reserved_quantity` counts order items still in the reserved state. Incoming stock is unallocated and is not available to sell until received. These are additive API response fields; no database migration is required.
+
+Refund requesters can call `GET /api/v1/admin/orders/{id}/refund-preview?refund_type=cancellation|moq_failure`. It returns the existing cancellation or failed MOQ policy calculation, eligible accepted credit, refundable and non-refundable amounts, existing active obligation, currency, and a fingerprint. It creates no obligation and makes no provider call. `POST /api/v1/admin/orders/{id}/refunds` accepts optional `expected_fingerprint`; the administrative UI sends it. If the financial values or material order state change before execution, the service returns 409 and the user must refresh the preview and confirm again. Existing callers without the new optional field retain the prior request contract.
+
+Administrative order list and detail responses also expose `currency`, `paid_amount` (accepted payment credit, including completed rollover credit), and `outstanding_balance`, using the same backend credit calculation as customer tracking. These fields are additive and do not change historical item prices.
+
+`GET /api/v1/admin/payments` accepts optional `order_id` and `search` filters. Search matches order reference, customer name or phone, and payment reference. List and detail responses include order reference and customer name; the list also includes each attempt's `applied_amount`, so order detail can show requested versus accepted credit. These are additive fields.
+
+Procurement batch creation accepts an omitted `reference` and generates a unique server reference. Existing explicit references still work. Creation and draft edits reject an estimated arrival at or before closing. The admin form labels date and time fields as Africa/Lagos and sends timezone-aware values.
+
+`GET /api/v1/admin/dashboard/activity-series` uses the existing dashboard permission and the reporting date bounds. It returns daily Lagos date counts for orders created, verified provider receipts and accepted applied payments. These are counts, not cash totals; the financial report remains the authority for currency-separated money amounts. The dashboard combines adjacent days visually for long ranges without dropping counts.
+
+Audit listing now supports `scope=business|security`, actor name or username, exact action, entity type or ID, request ID and inclusive Lagos `start_date`/`end_date` filters. Actor name and role are included in responses when the actor is a staff user. Returned before/after values pass through server-side secret redaction even for older rows. Notification listing supports a `customer_id` filter. List/detail responses include the related order reference and customer name; recipient phone stays masked. The detail response includes a provider message ID only when one was recorded.
+
+Report date controls send inclusive Lagos calendar dates and allow 1 to 366 days, matching the API limit. Order status values come from the existing order state set. Batch labels are loaded only for staff with `batches.read`; the server still accepts the existing `batch_id` filter. Export buttons use the selected report filters and the existing authenticated CSV/XLSX endpoints.
+
+## Product image storage
+
+The owner selected Cloudflare R2. Set `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_PUBLIC_BASE_URL` in `backend/.env`. Use a bucket-scoped object read/write token. The public base URL must be an HTTPS custom domain attached to that bucket, or an R2 development URL for local testing. [Cloudflare's R2 public bucket guide](https://developers.cloudflare.com/r2/buckets/public-buckets/) explains the access options. Product images are public; do not put private documents in this bucket. Keep R2 credentials on the backend only.
+
+`POST /api/v1/admin/products/{id}/images/upload` accepts a multipart JPEG, PNG or WebP image of at most 5 MiB, optional alt text, sort order and variant ID. The server decodes and checks the image, ignores the source filename, chooses a random object key, uploads to R2 outside database locks, then records the image reference. Admin product detail includes images and variants even for drafts. The product editor can assign an image to one variant or all variants. The storefront shows selected-variant images first and shared images as fallback. Removing an R2 image reference also requests deletion of its object after the database change. Existing reference creation remains available for previously hosted images. Tests use a fake store and make no R2 calls.
+
+The owner confirmed that customer email remains required under the original MVP. No customer, order, payment or Paystack email contract changed.

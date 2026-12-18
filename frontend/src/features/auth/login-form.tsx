@@ -22,7 +22,7 @@ export function LoginForm() {
   const [error, setError] = useState<string | null>(null);
   if (status === "loading" || status === "authenticated") return <p role="status" className="text-muted">Checking your session…</p>;
   return <Card className="w-full max-w-md p-8">
-    <div className="mb-8"><p className="text-sm font-bold uppercase tracking-[0.2em] text-brand">SMH Market</p><h1 className="mt-3 text-3xl font-bold">Staff sign in</h1><p className="mt-2 text-sm text-muted">Enter your staff credentials to open the admin workspace.</p></div>
+    <div className="mb-8"><p className="text-sm font-bold uppercase tracking-[0.2em] text-brand">SPH Market</p><h1 className="mt-3 text-3xl font-bold">Staff sign in</h1><p className="mt-2 text-sm text-muted">Enter your staff credentials to open the admin workspace.</p></div>
     {status === "error" && <p role="alert" className="mb-5 rounded-lg bg-red-50 p-3 text-sm text-red-800">Session restoration is unavailable. You can still sign in.</p>}
     <form onSubmit={handleSubmit(async values => { setError(null); try { await login(values.identifier, values.password); } catch (failure) { setError(failure instanceof ApiError ? `${failure.message}${failure.requestId ? ` (request ${failure.requestId})` : ""}` : "Sign in is unavailable. Please try again."); } })} className="space-y-5">
       <div><label htmlFor="identifier" className="mb-2 block text-sm font-medium">Username or email</label><Input id="identifier" autoComplete="username" aria-invalid={!!errors.identifier} {...register("identifier")} />{errors.identifier && <p className="mt-1 text-sm text-red-700">{errors.identifier.message}</p>}</div>

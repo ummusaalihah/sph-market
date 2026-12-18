@@ -33,7 +33,7 @@ async def _deadline_qualified_credit(session: AsyncSession, order: Order, closes
 async def campaign_progress(session: AsyncSession, campaign: MoqCampaign) -> dict:
     if campaign.status in {"successful", "unsuccessful", "cancelled"}:
         quantity = campaign.finalized_quantity or 0
-        return {"qualified_quantity": quantity, "threshold_met": campaign.status == "successful", "finalized": True}
+        return {"qualified_quantity": quantity, "threshold_met": campaign.status == "successful", "finalized": True, "largest_qualified_order_units": None}
     batch = await session.get(ProcurementBatch, campaign.batch_id)
     orders = (await session.scalars(select(Order).where(Order.moq_campaign_id == campaign.id, Order.status == "confirmed"))).all()
     quantities = []
@@ -44,7 +44,7 @@ async def campaign_progress(session: AsyncSession, campaign: MoqCampaign) -> dic
             quantities.append(quantity)
     total = sum(quantities)
     met = total >= campaign.min_quantity if campaign.qualification_mode == "pooled" else any(value >= campaign.min_quantity for value in quantities)
-    return {"qualified_quantity": total, "threshold_met": met, "finalized": False}
+    return {"qualified_quantity": total, "threshold_met": met, "finalized": False, "largest_qualified_order_units": max(quantities, default=0)}
 
 
 async def open_batch(

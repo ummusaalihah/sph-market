@@ -14,6 +14,7 @@ from app.modules.identity.dependencies import require_permission
 from app.modules.identity.models import User
 from app.modules.notifications.models import Notification
 from app.modules.notifications.service import mark_manual_followup, retry_notification
+from app.modules.orders.models import Order
 
 router = APIRouter(tags=["notifications"])
 
@@ -24,23 +25,26 @@ class ReconcileRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
-def present(row: Notification) -> dict:
+def present(row: Notification, order: Order | None = None) -> dict:
     phone = row.recipient_phone
-    return {"id": row.id, "order_id": row.order_id, "event_type": row.event_type, "template_name": row.template_name, "template_language": row.template_language, "recipient_phone": "***" + phone[-4:], "status": row.status, "attempt_count": row.attempt_count, "requires_review": row.requires_review, "last_error": row.last_error, "sent_at": row.sent_at, "delivered_at": row.delivered_at, "read_at": row.read_at, "created_at": row.created_at}
+    return {"id": row.id, "order_id": row.order_id, "order_reference": order.reference if order else None, "customer_name": order.customer_name if order else None, "event_type": row.event_type, "template_name": row.template_name, "template_language": row.template_language, "recipient_phone": "***" + phone[-4:], "status": row.status, "attempt_count": row.attempt_count, "requires_review": row.requires_review, "last_error": row.last_error, "sent_at": row.sent_at, "delivered_at": row.delivered_at, "read_at": row.read_at, "created_at": row.created_at}
 
 
 @router.get("/admin/notifications")
-async def list_notifications(order_id: UUID | None = None, event_type: str | None = None, status: str | None = None, limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0), session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("notifications.read"))):
+async def list_notifications(order_id: UUID | None = None, customer_id: UUID | None = None, event_type: str | None = None, status: str | None = None, limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0), session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("notifications.read"))):
     query = select(Notification)
     if order_id:
         query = query.where(Notification.order_id == order_id)
+    if customer_id:
+        query = query.join(Order, Order.id == Notification.order_id).where(Order.customer_id == customer_id)
     if event_type:
         query = query.where(Notification.event_type == event_type)
     if status:
         query = query.where(Notification.status == status)
     total = await session.scalar(select(func.count()).select_from(query.subquery()))
     rows = (await session.scalars(query.order_by(Notification.created_at.desc(), Notification.id).limit(limit).offset(offset))).all()
-    return {"items": [present(row) for row in rows], "total": int(total or 0), "limit": limit, "offset": offset}
+    orders = {row.id: row for row in (await session.scalars(select(Order).where(Order.id.in_([item.order_id for item in rows])))).all()} if rows else {}
+    return {"items": [present(row, orders.get(row.order_id)) for row in rows], "total": int(total or 0), "limit": limit, "offset": offset}
 
 
 @router.get("/admin/notifications/{identifier}")
@@ -48,7 +52,9 @@ async def get_notification(identifier: UUID, session: AsyncSession = Depends(get
     row = await session.get(Notification, identifier)
     if row is None:
         raise ResourceNotFoundError("Notification not found")
-    return present(row)
+    result = present(row, await session.get(Order, row.order_id))
+    result["provider_message_id"] = row.provider_message_id
+    return result
 
 
 @router.post("/admin/notifications/{identifier}/retry", status_code=202)

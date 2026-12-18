@@ -1,1 +1,1 @@
-"""SMH Market application package."""
+"""SPH Market application package."""

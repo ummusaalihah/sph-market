@@ -8,7 +8,7 @@ from app.modules.identity.bootstrap import bootstrap_owner
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description="Create the initial SMH Market owner.")
+    parser = argparse.ArgumentParser(description="Create the initial SPH Market owner.")
     parser.add_argument("--full-name", required=True)
     parser.add_argument("--username", required=True)
     parser.add_argument("--email", required=True)

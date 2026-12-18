@@ -86,10 +86,10 @@ print(json.dumps(sorted(Base.metadata.tables)))
 
 def migration_settings(**overrides: str) -> Settings:
     values = {
-        "database_url": "postgresql+asyncpg://dev_user:secret@localhost/smh_market_dev",
+        "database_url": "postgresql+asyncpg://dev_user:secret@localhost/sph_market_dev",
         "test_database_url": (
-            "postgresql+asyncpg://smh_market_test_user:secret@localhost/"
-            "smh_market_test"
+            "postgresql+asyncpg://sph_market_test_user:secret@localhost/"
+            "sph_market_test"
         ),
     }
     values.update(overrides)
@@ -139,11 +139,11 @@ def test_test_mode_never_falls_back_to_database_url() -> None:
     ("url", "message"),
     [
         (
-            "postgresql+asyncpg://smh_market_test_user:secret@localhost/other_db",
+            "postgresql+asyncpg://sph_market_test_user:secret@localhost/other_db",
             "database",
         ),
         (
-            "postgresql+asyncpg://other_user:secret@localhost/smh_market_test",
+            "postgresql+asyncpg://other_user:secret@localhost/sph_market_test",
             "username",
         ),
     ],
@@ -164,7 +164,7 @@ def test_unsupported_migration_mode_is_rejected() -> None:
 
 @pytest.mark.parametrize(
     ("database", "user"),
-    [("smh_market_test", "smh_market_test_user")],
+    [("sph_market_test", "sph_market_test_user")],
 )
 def test_connected_test_database_identity_is_accepted(database: str, user: str) -> None:
     from app.db.migration_config import validate_test_database_identity
@@ -175,8 +175,8 @@ def test_connected_test_database_identity_is_accepted(database: str, user: str) 
 @pytest.mark.parametrize(
     ("database", "user", "message"),
     [
-        ("smh_market_dev", "smh_market_test_user", "database"),
-        ("smh_market_test", "smh_market_dev_user", "username"),
+        ("sph_market_dev", "sph_market_test_user", "database"),
+        ("sph_market_test", "sph_market_dev_user", "username"),
     ],
 )
 def test_connected_test_database_identity_is_rejected(

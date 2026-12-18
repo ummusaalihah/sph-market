@@ -86,11 +86,12 @@ class MockPaymentProvider:
 
 class PaystackPaymentProvider:
     name = "paystack"
-    def __init__(self, secret_key: str, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, secret_key: str, client: httpx.AsyncClient | None = None, callback_url: str | None = None) -> None:
         if not secret_key:
             raise ValueError("Paystack secret key is required")
         self._secret_key = secret_key
         self._client = client
+        self._callback_url = callback_url
 
     async def _request(self, method: str, path: str, *, payload: dict | None = None) -> dict:
         async def send(client: httpx.AsyncClient):
@@ -113,7 +114,10 @@ class PaystackPaymentProvider:
     async def initialize(self, reference: str, email: str, amount_kobo: int, currency: str) -> InitializationResult:
         if amount_kobo <= 0 or currency != "NGN":
             raise ValueError("Invalid payment initialization")
-        data = await self._request("POST", "/transaction/initialize", payload={"email": email, "amount": amount_kobo, "currency": currency, "reference": reference})
+        payload = {"email": email, "amount": amount_kobo, "currency": currency, "reference": reference}
+        if self._callback_url:
+            payload["callback_url"] = self._callback_url
+        data = await self._request("POST", "/transaction/initialize", payload=payload)
         if data.get("reference") != reference or not isinstance(data.get("authorization_url"), str) or not data["authorization_url"].startswith("https://checkout.paystack.com/"):
             raise ProviderUnavailableError("Payment provider returned an invalid checkout")
         return InitializationResult(reference, data["authorization_url"], data.get("access_code"))
@@ -184,6 +188,8 @@ def select_payment_provider(config) -> PaymentProvider:
         return MockPaymentProvider()
     if not config.paystack_secret_key:
         raise RuntimeError("PAYSTACK_SECRET_KEY is required")
+    if config.app_env == "production" and not config.paystack_callback_url.startswith("https://"):
+        raise RuntimeError("Production requires an HTTPS Paystack callback URL")
     if config.app_env == "production" and not config.paystack_webhook_secrets and not config.paystack_allow_legacy_signature:
         raise RuntimeError("Paystack webhook verification must be configured")
-    return PaystackPaymentProvider(config.paystack_secret_key)
+    return PaystackPaymentProvider(config.paystack_secret_key, callback_url=config.paystack_callback_url)

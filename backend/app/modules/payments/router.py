@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ResourceNotFoundError
@@ -127,15 +127,20 @@ async def guest_mock_outcome(payload: MockOutcome, request: Request, session: As
 
 
 @router.get("/admin/payments")
-async def list_payments(status: str | None = None, requires_review: bool | None = None, limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0), session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("payments.read"))):
-    query = select(Payment)
+async def list_payments(status: str | None = None, requires_review: bool | None = None, order_id: UUID | None = None, search: str | None = Query(None, max_length=100), limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0), session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("payments.read"))):
+    query = select(Payment, Order).join(Order, Order.id == Payment.order_id)
     if status:
         query = query.where(Payment.status == status)
     if requires_review is not None:
         query = query.where(Payment.requires_review == requires_review)
+    if order_id is not None:
+        query = query.where(Payment.order_id == order_id)
+    if search and search.strip():
+        term = "%" + search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        query = query.where(or_(Payment.reference.ilike(term, escape="\\"), Order.reference.ilike(term, escape="\\"), Order.customer_name.ilike(term, escape="\\"), Order.customer_phone.ilike(term, escape="\\")))
     total = await session.scalar(select(func.count()).select_from(query.subquery()))
-    rows = (await session.scalars(query.order_by(Payment.created_at.desc(), Payment.id).limit(limit).offset(offset))).all()
-    return {"items": [{"id": row.id, "order_id": row.order_id, "reference": row.reference, "status": row.status, "amount": money(row.amount), "currency": row.currency, "requires_review": row.requires_review, "created_at": row.created_at} for row in rows], "total": total, "limit": limit, "offset": offset}
+    rows = (await session.execute(query.order_by(Payment.created_at.desc(), Payment.id).limit(limit).offset(offset))).all()
+    return {"items": [{"id": payment.id, "order_id": payment.order_id, "order_reference": order.reference, "customer_name": order.customer_name, "reference": payment.reference, "status": payment.status, "amount": money(payment.amount), "applied_amount": money(payment.applied_amount), "currency": payment.currency, "requires_review": payment.requires_review, "created_at": payment.created_at} for payment, order in rows], "total": total, "limit": limit, "offset": offset}
 
 
 @router.get("/admin/payments/{identifier}")
@@ -143,7 +148,8 @@ async def get_payment(identifier: UUID, session: AsyncSession = Depends(get_db),
     payment = await session.get(Payment, identifier)
     if payment is None:
         raise ResourceNotFoundError()
-    result = {"id": payment.id, "order_id": payment.order_id, "reference": payment.reference, "status": payment.status, "amount": money(payment.amount), "currency": payment.currency, "applied_amount": money(payment.applied_amount), "requires_review": payment.requires_review, "created_at": payment.created_at}
+    order = await session.get(Order, payment.order_id)
+    result = {"id": payment.id, "order_id": payment.order_id, "order_reference": order.reference, "customer_name": order.customer_name, "reference": payment.reference, "status": payment.status, "amount": money(payment.amount), "currency": payment.currency, "applied_amount": money(payment.applied_amount), "requires_review": payment.requires_review, "created_at": payment.created_at}
     if user.role.name == "owner":
         result.update({"actual_received_amount": money(payment.actual_received_amount) if payment.actual_received_amount is not None else None, "actual_received_currency": payment.actual_received_currency, "reconciliation_reason": payment.reconciliation_reason, "reviewed_at": payment.reviewed_at, "reviewed_by": payment.reviewed_by})
     return result
