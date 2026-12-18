@@ -1,4 +1,4 @@
-# SMH Market — System Architecture
+# SPH Market — System Architecture
 
 Version: 0.2
 Date: 2026-12-11
@@ -8,7 +8,7 @@ Status: Proposed architecture
 
 ## 1. Introduction
 
-This document defines the system architecture of SMH Market.
+This document defines the system architecture of SPH Market.
 
 The architecture consists of two complementary levels:
 
@@ -343,7 +343,7 @@ measured operational requirements.
 ## 11. Project Directory Structure
 
 ```text
-smh-market-backend/
+sph-market-backend/
 ├── app/
 │   ├── main.py
 │   ├── api.py

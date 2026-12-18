@@ -13,7 +13,7 @@ def test_missing_test_database_url_is_rejected() -> None:
 
 def test_development_database_url_is_never_used_as_fallback() -> None:
     config = Settings(
-        database_url="postgresql+asyncpg://dev:secret@localhost/smh_market",
+        database_url="postgresql+asyncpg://dev:secret@localhost/sph_market",
         test_database_url="",
         _env_file=None,
     )
@@ -26,12 +26,12 @@ def test_development_database_url_is_never_used_as_fallback() -> None:
     "url, message",
     [
         (
-            "postgresql+asyncpg://smh_market_test_user:secret@localhost/smh_market",
-            "smh_market_test database",
+            "postgresql+asyncpg://sph_market_test_user:secret@localhost/sph_market",
+            "sph_market_test database",
         ),
         (
-            "postgresql+asyncpg://other_user:secret@localhost/smh_market_test",
-            "smh_market_test_user role",
+            "postgresql+asyncpg://other_user:secret@localhost/sph_market_test",
+            "sph_market_test_user role",
         ),
     ],
 )

@@ -22,8 +22,8 @@ from app.core.exceptions import (
 from app.db.session import get_db
 from app.main import create_app
 
-EXPECTED_TEST_DATABASE = "smh_market_test"
-EXPECTED_TEST_USER = "smh_market_test_user"
+EXPECTED_TEST_DATABASE = "sph_market_test"
+EXPECTED_TEST_USER = "sph_market_test_user"
 TRANSACTION_TEST_TABLE = "_test_transaction_records"
 
 
@@ -39,8 +39,8 @@ class RequiredPayload(BaseModel):
 @pytest_asyncio.fixture
 async def test_app():
     app = create_app(
-        Settings(  # pyright: ignore[reportCallIssue]
-            database_url="", test_database_url="", _env_file=None
+        Settings(
+            database_url="", test_database_url="", _env_file=None # pyright: ignore[reportCallIssue]
         ),
         database_engine=NoopEngine(),
     )
@@ -102,10 +102,10 @@ def get_test_database_url(config: Settings = settings) -> str:
     url = make_url(database_url)
     if url.database != EXPECTED_TEST_DATABASE:
         raise RuntimeError(
-            "TEST_DATABASE_URL must point to the smh_market_test database."
+            "TEST_DATABASE_URL must point to the sph_market_test database."
         )
     if url.username != EXPECTED_TEST_USER:
-        raise RuntimeError("TEST_DATABASE_URL must use the smh_market_test_user role.")
+        raise RuntimeError("TEST_DATABASE_URL must use the sph_market_test_user role.")
 
     return database_url
 

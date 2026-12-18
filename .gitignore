@@ -1,4 +1,4 @@
-smh-market-final.zip
+sph-market-final.zip
 
 # Python
 __pycache__/
@@ -28,7 +28,6 @@ node_modules/
 out/
 *.tsbuildinfo
 .env.local
-package-lock.json
 
 # Logs
 *.log

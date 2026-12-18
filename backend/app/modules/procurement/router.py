@@ -1,4 +1,5 @@
 # ruff: noqa: B008
+import secrets
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -8,10 +9,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
+from app.modules.catalogue.models import Product, ProductVariant
 from app.modules.catalogue.router import staff_permission
 from app.modules.catalogue.service import get_required, mutate
 from app.modules.identity.dependencies import require_permission
 from app.modules.identity.models import User
+from app.modules.offers.models import PurchaseOffer
 from app.modules.orders.models import Order
 from app.modules.procurement.models import (
     MoqCampaign,
@@ -38,7 +41,7 @@ class Input(BaseModel):
 
 
 class BatchCreate(Input):
-    reference: str = Field(min_length=1, max_length=50)
+    reference: str | None = Field(default=None, min_length=1, max_length=50)
     name: str = Field(min_length=1, max_length=150)
     shipping_method: str = Field(pattern="^(air|sea)$")
     closes_at: AwareDatetime
@@ -126,11 +129,13 @@ async def add_batch(
 ):
     if payload.closes_at <= datetime.now(UTC):
         raise HTTPException(422)
+    if payload.estimated_arrival_at and payload.estimated_arrival_at <= payload.closes_at:
+        raise HTTPException(422, "Estimated arrival must follow closing")
     return output(
         await mutate(
             session,
             ProcurementBatch,
-            {**payload.model_dump(), "created_by": user.id},
+            {**payload.model_dump(), "reference": payload.reference or "B-" + secrets.token_hex(8).upper(), "created_by": user.id},
             user_id=user.id,
             action="batches.create",
             request_id=request.state.request_id,
@@ -155,6 +160,10 @@ async def edit_batch(
         and payload.closes_at <= datetime.now(UTC)
     ):
         raise HTTPException(409)
+    closes_at = payload.closes_at or batch.closes_at
+    arrival_at = payload.estimated_arrival_at if "estimated_arrival_at" in payload.model_fields_set else batch.estimated_arrival_at
+    if arrival_at and arrival_at <= closes_at:
+        raise HTTPException(409, "Estimated arrival must follow closing")
     return output(
         await mutate(
             session,
@@ -197,12 +206,8 @@ async def campaigns(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("moq_campaigns.read")),
 ):
-    return [
-        output(row)
-        for row in (
-            await session.scalars(select(MoqCampaign).order_by(MoqCampaign.created_at))
-        ).all()
-    ]
+    rows = (await session.scalars(select(MoqCampaign).order_by(MoqCampaign.created_at))).all()
+    return [{**output(row), **await campaign_progress(session, row)} for row in rows]
 
 
 @router.get("/admin/moq-campaigns/{identifier}")
@@ -337,7 +342,15 @@ async def batch_items(identifier: UUID, session: AsyncSession = Depends(get_db),
     lines = (await session.scalars(select(ProcurementLine).where(ProcurementLine.batch_id == identifier).order_by(ProcurementLine.variant_id, ProcurementLine.offer_id))).all()
     receipts = (await session.scalars(select(ProcurementReceipt).where(ProcurementReceipt.batch_id == identifier))).all()
     received = {row.variant_id: row for row in receipts}
-    return {"batch_id": identifier, "shipping_method": batch.shipping_method, "status": batch.status, "items": [{"variant_id": line.variant_id, "offer_id": line.offer_id, "campaign_id": line.campaign_id, "quantity": line.quantity, "received_quantity": received[line.variant_id].received_quantity if line.variant_id in received else 0, "shortage_quantity": max(0, received[line.variant_id].required_quantity - received[line.variant_id].received_quantity) if line.variant_id in received else line.quantity, "requires_review": received[line.variant_id].requires_review if line.variant_id in received else False} for line in lines]}
+    names = {variant_id: (product_name, variant_name, sku) for variant_id, product_name, variant_name, sku in (await session.execute(select(ProductVariant.id, Product.name, ProductVariant.name, ProductVariant.sku).join(Product, Product.id == ProductVariant.product_id).where(ProductVariant.id.in_([line.variant_id for line in lines])))).all()} if lines else {}
+    return {"batch_id": identifier, "shipping_method": batch.shipping_method, "status": batch.status, "items": [{"variant_id": line.variant_id, "product_name": names.get(line.variant_id, ("Unknown product", "Unknown variant", ""))[0], "variant_name": names.get(line.variant_id, ("Unknown product", "Unknown variant", ""))[1], "sku": names.get(line.variant_id, ("Unknown product", "Unknown variant", ""))[2], "offer_id": line.offer_id, "campaign_id": line.campaign_id, "quantity": line.quantity, "received_quantity": received[line.variant_id].received_quantity if line.variant_id in received else 0, "shortage_quantity": max(0, received[line.variant_id].required_quantity - received[line.variant_id].received_quantity) if line.variant_id in received else line.quantity, "requires_review": received[line.variant_id].requires_review if line.variant_id in received else False} for line in lines]}
+
+
+@router.get("/admin/batches/{identifier}/offers")
+async def batch_offers(identifier: UUID, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("batches.read"))):
+    await get_required(session, ProcurementBatch, identifier)
+    rows = (await session.execute(select(PurchaseOffer, ProductVariant, Product, MoqCampaign).join(ProductVariant, ProductVariant.id == PurchaseOffer.variant_id).join(Product, Product.id == ProductVariant.product_id).outerjoin(MoqCampaign, MoqCampaign.id == PurchaseOffer.moq_campaign_id).where(PurchaseOffer.batch_id == identifier).order_by(Product.name, ProductVariant.name, PurchaseOffer.purchase_type, PurchaseOffer.id))).all()
+    return [{"offer_id": offer.id, "product_id": product.id, "product_name": product.name, "variant_id": variant.id, "variant_name": variant.name, "sku": variant.sku, "purchase_type": offer.purchase_type, "campaign_name": campaign.name if campaign else None, "min_order_quantity": offer.min_order_quantity, "selling_price": str(offer.selling_price), "is_active": offer.is_active} for offer, variant, product, campaign in rows]
 
 
 @router.get("/admin/moq-campaigns/{identifier}/orders")

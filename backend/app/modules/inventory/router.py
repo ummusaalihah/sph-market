@@ -3,11 +3,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.modules.catalogue.models import ProductVariant
+from app.modules.catalogue.models import Product, ProductVariant
 from app.modules.catalogue.router import staff_permission
 from app.modules.identity.models import User
 from app.modules.inventory.models import IncomingStock
@@ -18,6 +18,8 @@ from app.modules.inventory.service import (
     receive_incoming,
     update_incoming,
 )
+from app.modules.orders.models import OrderItem
+from app.modules.procurement.models import ProcurementBatch
 
 router = APIRouter(prefix="/admin/inventory", tags=["inventory"])
 
@@ -59,13 +61,25 @@ async def list_incoming(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("inventory.read")),
 ):
+    rows = (
+        await session.execute(
+            select(IncomingStock, ProductVariant, Product, ProcurementBatch)
+            .join(ProductVariant, ProductVariant.id == IncomingStock.variant_id)
+            .join(Product, Product.id == ProductVariant.product_id)
+            .join(ProcurementBatch, ProcurementBatch.id == IncomingStock.batch_id)
+            .order_by(IncomingStock.created_at.desc())
+        )
+    ).all()
     return [
-        output(row)
-        for row in (
-            await session.scalars(
-                select(IncomingStock).order_by(IncomingStock.created_at.desc())
-            )
-        ).all()
+        {
+            **output(row),
+            "product_name": product.name,
+            "variant_name": variant.name,
+            "sku": variant.sku,
+            "batch_reference": batch.reference,
+            "batch_name": batch.name,
+        }
+        for row, variant, product, batch in rows
     ]
 
 
@@ -147,11 +161,31 @@ async def list_inventory(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("inventory.read")),
 ):
+    reserved = (
+        select(OrderItem.variant_id, func.sum(OrderItem.quantity).label("quantity"))
+        .where(OrderItem.reservation_status == "reserved")
+        .group_by(OrderItem.variant_id)
+        .subquery()
+    )
+    rows = (
+        await session.execute(
+            select(ProductVariant, Product, func.coalesce(reserved.c.quantity, 0))
+            .join(Product, Product.id == ProductVariant.product_id)
+            .outerjoin(reserved, reserved.c.variant_id == ProductVariant.id)
+            .order_by(Product.name, ProductVariant.name, ProductVariant.id)
+        )
+    ).all()
     return [
-        {"variant_id": row.id, "available_quantity": row.stock_quantity}
-        for row in (
-            await session.scalars(select(ProductVariant).order_by(ProductVariant.id))
-        ).all()
+        {
+            "variant_id": variant.id,
+            "product_name": product.name,
+            "variant_name": variant.name,
+            "sku": variant.sku,
+            "is_active": variant.is_active,
+            "available_quantity": variant.stock_quantity,
+            "reserved_quantity": int(reserved_quantity),
+        }
+        for variant, product, reserved_quantity in rows
     ]
 
 
@@ -172,10 +206,20 @@ async def inventory(
             )
         )
     ).all()
+    reserved_quantity = await session.scalar(
+        select(func.coalesce(func.sum(OrderItem.quantity), 0)).where(
+            OrderItem.variant_id == variant_id,
+            OrderItem.reservation_status == "reserved",
+        )
+    )
+    product = await session.get(Product, variant.product_id)
     return {
         "variant_id": variant_id,
+        "product_name": product.name,
+        "variant_name": variant.name,
+        "sku": variant.sku,
         "available_quantity": variant.stock_quantity,
-        "reserved_quantity": 0,
+        "reserved_quantity": int(reserved_quantity or 0),
         "incoming_quantity": sum(
             row.expected_quantity - row.received_quantity for row in incoming
         ),

@@ -80,7 +80,7 @@ export class ApiClient {
     const auth = options.auth !== false;
     const call = async (): Promise<Response> => {
       const headers = new Headers(init.headers);
-      if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+      if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
       if (auth && this.accessToken) headers.set("Authorization", `Bearer ${this.accessToken}`);
       return this.transport(`/api/v1${path}`, { ...init, method, headers, credentials: "same-origin", cache: "no-store" });
     };

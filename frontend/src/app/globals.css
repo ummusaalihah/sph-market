@@ -6,3 +6,25 @@
 * { box-sizing: border-box; }
 html, body { min-height: 100%; }
 body { margin: 0; background: var(--canvas); color: var(--ink); }
+
+/* Customer storefront palette and interaction treatment, isolated from admin. */
+.storefront { background: #fbfaf5; color: #19352f; }
+.storefront main { min-height: 40vh; }
+.storefront main h1, .storefront main h2, .storefront main h3 { letter-spacing: -.035em; }
+.storefront main input, .storefront main select { accent-color: #168071; }
+.storefront main input:focus-visible, .storefront main select:focus-visible,
+.storefront main button:focus-visible, .storefront main a:focus-visible,
+.storefront header button:focus-visible, .storefront header a:focus-visible {
+  outline: 2px solid #168071;
+  outline-offset: 3px;
+}
+.storefront header form:focus-within { outline: 2px solid #168071; outline-offset: 3px; }
+.storefront main button:not(:disabled), .storefront main a { transition: color .18s, background-color .18s, border-color .18s, box-shadow .18s, transform .18s; }
+.storefront main button:disabled { cursor: not-allowed; opacity: .6; }
+.storefront main .bg-white { box-shadow: 0 3px 16px rgba(19, 60, 51, .035); }
+.storefront main button.bg-brand { background: #113e39; border-radius: 9999px; padding: .75rem 1.4rem; }
+.storefront main button.bg-brand:hover { background: #176b60; opacity: 1; }
+.storefront main button.border-line { border-color: #bfd1c3; border-radius: 9999px; }
+@media (prefers-reduced-motion: reduce) {
+  .storefront *, .storefront *::before, .storefront *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}

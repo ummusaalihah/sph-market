@@ -1,6 +1,7 @@
 """Refund decisions, fund reservations and provider outcome application."""
 
 import secrets
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
@@ -12,7 +13,7 @@ from app.core.exceptions import ConflictError, ResourceNotFoundError
 from app.modules.audit.service import record_audit
 from app.modules.notifications.service import queue_event
 from app.modules.orders.models import Order
-from app.modules.orders.service import money
+from app.modules.orders.service import fingerprint, money
 from app.modules.payments.models import Payment
 from app.modules.payments.provider import RefundResult
 from app.modules.procurement.models import MoqCampaign
@@ -21,6 +22,33 @@ from app.modules.rollovers.models import OrderRollover
 
 CENT = Decimal("0.01")
 ACTIVE_REFUND_STATUSES = ("pending", "approved", "processing", "partially_processed")
+
+
+@dataclass
+class RefundAssessment:
+    order: Order
+    refund_type: str
+    percentage: Decimal
+    eligible: Decimal
+    amount: Decimal
+    sources: list[tuple[Payment, Decimal]]
+    prior: Refund | None
+
+    @property
+    def fingerprint(self) -> str:
+        return fingerprint(
+            {
+                "order_id": str(self.order.id),
+                "refund_type": self.refund_type,
+                "financial_version": self.order.financial_version,
+                "order_status": self.order.status,
+                "cancellation_initiator": self.order.cancellation_initiator,
+                "eligible_amount": money(self.eligible),
+                "refund_percentage": money(self.percentage),
+                "refund_amount": money(self.amount),
+                "existing_refund_id": str(self.prior.id) if self.prior else None,
+            }
+        )
 
 
 def validated_allocations(rollover: OrderRollover) -> list[tuple[UUID, Decimal]]:
@@ -151,17 +179,13 @@ async def available_payment_sources(
     )
 
 
-async def refund_for_order(
+async def assess_refund(
     session: AsyncSession,
     order_id: UUID,
     refund_type: str,
-    reason: str,
-    actor_id: UUID | None,
     *,
     auto_approve: bool = False,
-) -> Refund:
-    if not reason.strip():
-        raise ValueError("Refund reason is required")
+) -> RefundAssessment:
     order = await lock_order(session, order_id)
     if refund_type == "moq_failure":
         campaign = (
@@ -205,14 +229,79 @@ async def refund_for_order(
         .with_for_update()
     )
     if prior is not None:
-        if prior.refund_type == refund_type:
-            return prior
-        raise ConflictError("An active refund resolution already exists")
+        if prior.refund_type != refund_type:
+            raise ConflictError("An active refund resolution already exists")
+        return RefundAssessment(
+            order,
+            refund_type,
+            prior.refund_percentage,
+            prior.eligible_amount,
+            prior.refund_amount,
+            [],
+            prior,
+        )
     sources = await available_payment_sources(session, order.id)
     eligible = sum((amount for _, amount in sources), Decimal(0))
     amount = (eligible * percentage / 100).quantize(CENT, rounding=ROUND_HALF_UP)
-    if amount <= 0:
+    if amount <= 0 and prior is None:
         raise ConflictError("No eligible accepted payment remains")
+    return RefundAssessment(
+        order, refund_type, percentage, eligible, amount, sources, prior
+    )
+
+
+async def preview_refund(
+    session: AsyncSession,
+    order_id: UUID,
+    refund_type: str,
+) -> dict:
+    assessment = await assess_refund(session, order_id, refund_type)
+    return {
+        "order_id": order_id,
+        "order_reference": assessment.order.reference,
+        "refund_type": refund_type,
+        "currency": assessment.order.currency,
+        "eligible_amount": money(assessment.eligible),
+        "refund_percentage": money(assessment.percentage),
+        "refund_amount": money(assessment.amount),
+        "non_refundable_amount": money(assessment.eligible - assessment.amount),
+        "existing_refund": {
+            "id": assessment.prior.id,
+            "status": assessment.prior.status,
+        }
+        if assessment.prior
+        else None,
+        "fingerprint": assessment.fingerprint,
+    }
+
+
+async def refund_for_order(
+    session: AsyncSession,
+    order_id: UUID,
+    refund_type: str,
+    reason: str,
+    actor_id: UUID | None,
+    *,
+    auto_approve: bool = False,
+    expected_fingerprint: str | None = None,
+) -> Refund:
+    if not reason.strip():
+        raise ValueError("Refund reason is required")
+    assessment = await assess_refund(
+        session, order_id, refund_type, auto_approve=auto_approve
+    )
+    if assessment.prior is not None:
+        return assessment.prior
+    if (
+        expected_fingerprint is not None
+        and assessment.fingerprint != expected_fingerprint
+    ):
+        raise ConflictError("Refund values changed; preview again before requesting")
+    order = assessment.order
+    percentage = assessment.percentage
+    eligible = assessment.eligible
+    amount = assessment.amount
+    sources = assessment.sources
     refund = Refund(
         order_id=order.id,
         reference="REF-" + secrets.token_hex(16).upper(),

@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { cartAdd, cartRemove, cartUpdate, type CartLine } from "./contracts";
-const KEY = "smh-cart-v1";
+const KEY = "sph-cart-v1";
 interface CartValue { lines: CartLine[]; ready: boolean; add: (line: CartLine) => void; update: (offerId: string, quantity: number) => void; remove: (offerId: string) => void; removeMany: (offerIds: string[]) => void; clear: () => void }
 const Context = createContext<CartValue | null>(null);
 export function CartProvider({ children }: { children: React.ReactNode }) {

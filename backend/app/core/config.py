@@ -5,7 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    app_name: str = "SMH Market"
+    app_name: str = "SPH Market"
     app_version: str = "0.1.0"
     app_env: Literal["development", "testing", "production"] = "development"
     debug: bool = False
@@ -15,25 +15,32 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        env_ignore_empty=True,
         extra="ignore",
     )
 
     database_url: str = ""
     test_database_url: str = ""
     jwt_secret: str = ""
-    jwt_issuer: str = "smh-market"
-    jwt_audience: str = "smh-market-admin"
+    jwt_issuer: str = "sph-market"
+    jwt_audience: str = "sph-market-admin"
     access_token_lifetime_seconds: int = 900
     refresh_session_lifetime_seconds: int = 604800
     trusted_origins: list[str] = []
-    refresh_cookie_name: str = "smh_refresh_token"
+    refresh_cookie_name: str = "sph_refresh_token"
     refresh_cookie_secure: bool | None = None
     quote_rate_limit_per_minute: int = Field(default=30, gt=0)
     tracking_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
     payment_provider: Literal["mock", "paystack"] = "mock"
     paystack_secret_key: str = ""
+    paystack_callback_url: str = "http://127.0.0.1:3000/payment/return"
     paystack_webhook_secrets: list[str] = []
     paystack_allow_legacy_signature: bool = False
+    r2_account_id: str = ""
+    r2_bucket_name: str = ""
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+    r2_public_base_url: str = ""
     payment_initialize_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
     payment_verify_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
     notification_provider: Literal["mock", "meta", "disabled"] = "mock"

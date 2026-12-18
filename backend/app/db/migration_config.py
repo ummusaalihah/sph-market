@@ -2,19 +2,19 @@ from sqlalchemy import make_url
 
 from app.core.config import Settings
 
-EXPECTED_TEST_DATABASE = "smh_market_test"
-EXPECTED_TEST_USER = "smh_market_test_user"
+EXPECTED_TEST_DATABASE = "sph_market_test"
+EXPECTED_TEST_USER = "sph_market_test_user"
 SUPPORTED_MIGRATION_MODES = frozenset({"normal", "test"})
 
 
 def validate_test_database_identity(database: str, user: str) -> None:
     if database != EXPECTED_TEST_DATABASE:
         raise RuntimeError(
-            "Test migrations require the smh_market_test database."
+            "Test migrations require the sph_market_test database."
         )
     if user != EXPECTED_TEST_USER:
         raise RuntimeError(
-            "Test migrations require the smh_market_test_user username."
+            "Test migrations require the sph_market_test_user username."
         )
 
 

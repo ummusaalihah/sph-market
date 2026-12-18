@@ -89,3 +89,7 @@ class ImageCreate(Input):
 class ImagePatch(Input):
     alt_text: str | None = Field(default=None, max_length=255)
     sort_order: int | None = Field(default=None, ge=0)
+
+
+class ImageReorder(Input):
+    image_ids: list[UUID] = Field(min_length=1)

@@ -1,4 +1,4 @@
-# SMH Market — Implementation Plan
+# SPH Market — Implementation Plan
 
 Version: 0.1
 Date: 2026-12-11
@@ -10,7 +10,7 @@ Status: Proposed implementation plan
 
 This document defines the implementation strategy, development
 sequence, milestones, dependencies and acceptance criteria
-for SMH Market.
+for SPH Market.
 
 The implementation is guided by:
 
@@ -373,8 +373,8 @@ tests/
 
 | Environment | Database |
 |---|---|
-| Development | smh_market_dev |
-| Testing | smh_market_test |
+| Development | sph_market_dev |
+| Testing | sph_market_test |
 | Production | Dedicated production database |
 
 ```mermaid

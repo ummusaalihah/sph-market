@@ -1,4 +1,4 @@
-# SMH Market | Development starter pack
+# SPH Market | Development starter pack
 
 This repository contains the original project design documents and the reusable engineering playbook. No application code has been implemented yet.
 
@@ -14,3 +14,6 @@ This repository contains the original project design documents and the reusable 
 - `AGENTS.md` and `.github/copilot-instructions.md`: project-specific AI instructions.
 
 See [merge report](MERGE-REPORT.md) for provenance, verification and outstanding decisions. The next step is M0.1, not another general planning stage.
+
+## SPH rename rollout
+The [SPH rename notes](docs/sph-brand-migration.md) cover deployment settings and the database, package, and session changes required when upgrading existing environments.

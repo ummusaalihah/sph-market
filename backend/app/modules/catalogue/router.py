@@ -1,22 +1,39 @@
 # ruff: noqa: B008
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import ConflictError
 from app.db.session import get_db
+from app.modules.audit.service import record_audit
+from app.modules.catalogue.image_storage import (
+    MAX_IMAGE_BYTES,
+    R2ImageStore,
+    validate_image,
+)
 from app.modules.catalogue.models import Category, Product, ProductImage, ProductVariant
 from app.modules.catalogue.schemas import (
     CategoryCreate,
     CategoryPatch,
     ImageCreate,
     ImagePatch,
+    ImageReorder,
     ProductCreate,
     ProductPatch,
     ProductStatus,
@@ -34,6 +51,7 @@ from app.modules.identity.dependencies import current_user
 from app.modules.identity.models import User
 
 router = APIRouter(tags=["catalogue"])
+logger = logging.getLogger(__name__)
 
 
 def staff_permission(code: str):
@@ -296,16 +314,32 @@ async def admin_products(
                 f"%{search.replace('%', r'\%').replace('_', r'\_')}%", escape="\\"
             )
         )
+    products = (
+        await session.scalars(
+            query.order_by(Product.created_at.desc(), Product.id)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    product_ids = [product.id for product in products]
+    images = {}
+    variants = {}
+    offer_types = {}
+    prices = {}
+    if product_ids:
+        for image in (await session.scalars(select(ProductImage).where(ProductImage.product_id.in_(product_ids)).order_by(ProductImage.product_id, ProductImage.sort_order, ProductImage.id))).all():
+            images.setdefault(image.product_id, image.image_url)
+        variants = dict((await session.execute(select(ProductVariant.product_id, func.count(ProductVariant.id)).where(ProductVariant.product_id.in_(product_ids)).group_by(ProductVariant.product_id))).all())
+        from app.modules.offers.models import PurchaseOffer
+
+        offer_rows = (await session.execute(select(ProductVariant.product_id, PurchaseOffer.purchase_type, PurchaseOffer.selling_price).join(PurchaseOffer, PurchaseOffer.variant_id == ProductVariant.id).where(ProductVariant.product_id.in_(product_ids), PurchaseOffer.is_active.is_(True)))).all()
+        for product_id, purchase_type, price in offer_rows:
+            offer_types.setdefault(product_id, set()).add(purchase_type)
+            prices.setdefault(product_id, []).append(price)
     return {
         "items": [
-            output(x)
-            for x in (
-                await session.scalars(
-                    query.order_by(Product.created_at.desc(), Product.id)
-                    .limit(limit)
-                    .offset(offset)
-                )
-            ).all()
+            {**output(product), "thumbnail_url": images.get(product.id), "variant_count": variants.get(product.id, 0), "offer_types": sorted(offer_types.get(product.id, set())), "price_min": f"{min(prices[product.id]):.2f}" if product.id in prices else None, "price_max": f"{max(prices[product.id]):.2f}" if product.id in prices else None}
+            for product in products
         ],
         "total": await session.scalar(
             select(func.count()).select_from(query.subquery())
@@ -321,7 +355,26 @@ async def admin_product(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("products.read")),
 ):
-    return output(await get_required(session, Product, identifier))
+    product = await get_required(session, Product, identifier)
+    images = (
+        await session.scalars(
+            select(ProductImage)
+            .where(ProductImage.product_id == identifier)
+            .order_by(ProductImage.sort_order, ProductImage.id)
+        )
+    ).all()
+    variants = (
+        await session.scalars(
+            select(ProductVariant)
+            .where(ProductVariant.product_id == identifier)
+            .order_by(ProductVariant.name, ProductVariant.id)
+        )
+    ).all()
+    return {
+        **output(product),
+        "images": [output(image) for image in images],
+        "variants": [output(variant) for variant in variants],
+    }
 
 
 @router.post("/admin/products", status_code=201)
@@ -360,6 +413,44 @@ async def edit_product(
     )
 
 
+async def publication_readiness(session: AsyncSession, product: Product) -> dict:
+    from app.modules.offers.models import PurchaseOffer
+    from app.modules.offers.service import eligible
+
+    issues: list[str] = []
+    if product.category_id:
+        category = await session.get(Category, product.category_id)
+        if category is None or not category.is_active:
+            issues.append("Category must be active")
+    offers = (
+        await session.scalars(
+            select(PurchaseOffer)
+            .join(ProductVariant, PurchaseOffer.variant_id == ProductVariant.id)
+            .where(
+                ProductVariant.product_id == product.id,
+                ProductVariant.is_active.is_(True),
+                PurchaseOffer.is_active.is_(True),
+            )
+        )
+    ).all()
+    eligible_count = 0
+    for offer in offers:
+        if await eligible(session, offer):
+            eligible_count += 1
+    if not eligible_count:
+        issues.append("Publication requires an eligible active offer")
+    return {"ready": not issues, "issues": issues, "eligible_offer_count": eligible_count}
+
+
+@router.get("/admin/products/{identifier}/readiness")
+async def product_readiness(
+    identifier: UUID,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(staff_permission("products.read")),
+):
+    return await publication_readiness(session, await get_required(session, Product, identifier))
+
+
 @router.patch("/admin/products/{identifier}/status")
 async def product_status(
     identifier: UUID,
@@ -369,27 +460,10 @@ async def product_status(
     user: User = Depends(staff_permission("products.publish")),
 ):
     if payload.is_active:
-        from app.modules.offers.models import PurchaseOffer
-        from app.modules.offers.service import eligible
-
         product = await get_required(session, Product, identifier)
-        if product.category_id:
-            category = await session.get(Category, product.category_id)
-            if category is None or not category.is_active:
-                raise ConflictError("Category must be active")
-        offers = (
-            await session.scalars(
-                select(PurchaseOffer)
-                .join(ProductVariant, PurchaseOffer.variant_id == ProductVariant.id)
-                .where(
-                    ProductVariant.product_id == identifier,
-                    ProductVariant.is_active.is_(True),
-                    PurchaseOffer.is_active.is_(True),
-                )
-            )
-        ).all()
-        if not any([await eligible(session, offer) for offer in offers]):
-            raise ConflictError("Publication requires an eligible active offer")
+        readiness = await publication_readiness(session, product)
+        if not readiness["ready"]:
+            raise ConflictError(readiness["issues"][0])
     return await change(
         session,
         Product,
@@ -475,6 +549,85 @@ async def add_image(
     )
 
 
+@router.post("/admin/products/{identifier}/images/upload", status_code=201)
+async def upload_image(
+    identifier: UUID,
+    request: Request,
+    file: UploadFile = File(...),
+    alt_text: str | None = Form(default=None, max_length=255),
+    sort_order: int = Form(default=0, ge=0),
+    variant_id: UUID | None = Form(default=None),
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(staff_permission("product_images.manage")),
+):
+    actor_id = user.id
+    await get_required(session, Product, identifier)
+    if variant_id is not None:
+        variant = await get_required(session, ProductVariant, variant_id)
+        if variant.product_id != identifier:
+            raise ConflictError("Image variant belongs to another product")
+    await session.rollback()  # Release the read transaction before the R2 network call.
+    data = await file.read(MAX_IMAGE_BYTES + 1)
+    await file.close()
+    try:
+        extension = validate_image(data, file.content_type)
+    except ValueError as exc:
+        status = 413 if len(data) > MAX_IMAGE_BYTES else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    try:
+        store = getattr(request.app.state, "image_store", None) or R2ImageStore(request.app.state.settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="Product image storage is unavailable") from exc
+    key = f"products/{identifier}/{uuid4().hex}.{extension}"
+    try:
+        await store.put(key, data, file.content_type)
+    except Exception as exc:
+        logger.error("Product image upload failed")
+        raise HTTPException(status_code=502, detail="Image upload failed") from exc
+    try:
+        image = await create_image(
+            session,
+            identifier,
+            {
+                "image_url": store.public_url(key),
+                "storage_key": key,
+                "alt_text": alt_text,
+                "sort_order": sort_order,
+                "variant_id": variant_id,
+            },
+            user_id=actor_id,
+            request_id=request.state.request_id,
+        )
+    except Exception:
+        try:
+            await store.delete(key)
+        except Exception:  # noqa: BLE001 - preserve the database failure
+            logger.error("Orphaned R2 product image could not be removed")
+        raise
+    return output(image)
+
+
+@router.patch("/admin/products/{identifier}/images/order")
+async def reorder_images(
+    identifier: UUID,
+    payload: ImageReorder,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(staff_permission("product_images.manage")),
+):
+    await get_required(session, Product, identifier)
+    images = (await session.scalars(select(ProductImage).where(ProductImage.product_id == identifier).with_for_update())).all()
+    by_id = {image.id: image for image in images}
+    if len(payload.image_ids) != len(images) or set(payload.image_ids) != set(by_id):
+        raise ConflictError("Image list changed; refresh and reorder again")
+    previous = {str(image.id): image.sort_order for image in images}
+    for index, image_id in enumerate(payload.image_ids):
+        by_id[image_id].sort_order = index
+    await record_audit(session, actor_type="user", actor_id=user.id, action="images.reorder", entity_type="product_images", entity_id=str(identifier), old_values=previous, new_values={str(image_id): index for index, image_id in enumerate(payload.image_ids)}, request_id=request.state.request_id)
+    await session.commit()
+    return [output(by_id[image_id]) for image_id in payload.image_ids]
+
+
 @router.patch("/admin/images/{identifier}")
 async def edit_image(
     identifier: UUID,
@@ -501,6 +654,16 @@ async def remove_image(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("product_images.manage")),
 ):
+    image = await get_required(session, ProductImage, identifier)
+    key = image.storage_key
+    image_url = image.image_url
     await delete_image(
         session, identifier, user_id=user.id, request_id=request.state.request_id
     )
+    if key.startswith("products/"):
+        try:
+            store = getattr(request.app.state, "image_store", None) or R2ImageStore(request.app.state.settings)
+            if store.public_url(key) == image_url:
+                await store.delete(key)
+        except Exception:  # noqa: BLE001 - the reference is already removed
+            logger.error("Unreferenced R2 product image could not be removed")

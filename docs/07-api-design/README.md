@@ -1,4 +1,4 @@
-# SMH Market | Master API design
+# SPH Market | Master API design
 
 Version 0.1 · 2026-12-11 · Logical REST API specification
 

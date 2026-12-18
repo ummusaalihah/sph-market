@@ -19,6 +19,7 @@ from app.modules.refunds.models import Refund, RefundTransaction
 from app.modules.refunds.service import (
     apply_refund_result,
     approve_refund,
+    preview_refund,
     queue_refund,
     refund_for_order,
     reject_refund,
@@ -35,6 +36,7 @@ class Input(BaseModel):
 class RequestRefund(Input):
     refund_type: Literal["cancellation", "moq_failure"]
     reason: str = Field(min_length=3, max_length=2000)
+    expected_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class ApproveRefund(Input):
@@ -129,6 +131,16 @@ async def get_refund(
     return result
 
 
+@router.get("/admin/orders/{identifier}/refund-preview")
+async def refund_preview(
+    identifier: UUID,
+    refund_type: Literal["cancellation", "moq_failure"],
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(staff_permission("refunds.request")),
+):
+    return await preview_refund(session, identifier, refund_type)
+
+
 @router.post("/admin/orders/{identifier}/refunds", status_code=201)
 async def request_refund(
     identifier: UUID,
@@ -138,7 +150,12 @@ async def request_refund(
 ):
     return present(
         await refund_for_order(
-            session, identifier, payload.refund_type, payload.reason, user.id
+            session,
+            identifier,
+            payload.refund_type,
+            payload.reason,
+            user.id,
+            expected_fingerprint=payload.expected_fingerprint,
         )
     )
 

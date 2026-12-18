@@ -3,6 +3,10 @@ import { z } from "zod";
 export const productSchema = z.object({ name: z.string().trim().min(1), slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), category_id: z.string(), description: z.string() });
 export const adjustmentSchema = z.object({ quantity_change: z.number().int().refine(value => value !== 0), reason: z.string().trim().min(1) });
 
+export function suggestSlug(name: string): string {
+  return name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
 export function stockAdjustmentRequest(variantId: string, quantityChange: number, reason: string, idempotencyKey: string) {
   const body = adjustmentSchema.parse({ quantity_change: quantityChange, reason });
   return { path: `/admin/inventory/${variantId}/adjustments`, method: "POST" as const, headers: { "Idempotency-Key": idempotencyKey }, body };
