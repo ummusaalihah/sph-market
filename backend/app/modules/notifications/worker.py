@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import unexpected_context
 from app.modules.customers.models import Customer
 from app.modules.customers.schemas import normalize_phone
 from app.modules.notifications.models import Notification
@@ -165,6 +166,7 @@ async def process_notification_work(
         PermanentNotificationError,
         UncertainNotificationError,
     ) as exc:
+        session.info["worker_error"] = unexpected_context(None, exc)
         row = await _lock_notification(session, identifier)
         row.processing_lease_until = None
         if isinstance(exc, TransientNotificationError) and attempt < 5:

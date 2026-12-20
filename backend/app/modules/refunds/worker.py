@@ -6,6 +6,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ProviderUnavailableError
+from app.core.logging import unexpected_context
 from app.modules.payments.models import Payment
 from app.modules.payments.provider import PaymentProvider
 from app.modules.refunds.models import Refund, RefundTransaction
@@ -57,7 +58,8 @@ async def process_refund_work(session: AsyncSession, provider: PaymentProvider) 
             proof = await provider.verify_refund(reference)
         else:
             proof = await provider.verify_refund(reference)
-    except ProviderUnavailableError:
+    except ProviderUnavailableError as exc:
+        session.info["worker_error"] = unexpected_context(None, exc)
         row = await session.scalar(
             select(RefundTransaction)
             .where(RefundTransaction.id == transaction_id)

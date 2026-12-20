@@ -9,6 +9,11 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     app_env: Literal["development", "testing", "production"] = "development"
     debug: bool = False
+    run_embedded_worker: bool = False
+    worker_idle_interval_seconds: int = Field(default=10, ge=1, le=3600)
+    worker_active_interval_seconds: int = Field(default=1, ge=1, le=3600)
+    worker_error_interval_seconds: int = Field(default=10, ge=1, le=3600)
+    worker_shutdown_timeout_seconds: int = Field(default=15, ge=1, le=300)
     api_v1_prefix: str = "/api/v1"
 
     model_config = SettingsConfigDict(

@@ -3,6 +3,11 @@ FROM python:3.14-slim
 
 COPY --from=uv /uv /uvx /bin/
 
+# Receipt rendering requires DejaVu Sans in the slim runtime.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends fonts-dejavu-core \
+  && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /srv/backend
 
 COPY pyproject.toml uv.lock ./

@@ -32,7 +32,7 @@ from reportlab.platypus import (
 from sqlalchemy import select, update
 from sqlalchemy.orm import undefer
 
-from app.core.exceptions import ResourceNotFoundError
+from app.core.exceptions import ProviderUnavailableError, ResourceNotFoundError
 from app.modules.catalogue.image_storage import R2ImageStore
 from app.modules.catalogue.models import ProductImage, ProductVariant
 from app.modules.orders.models import Order, OrderItem
@@ -329,6 +329,7 @@ async def ensure_pdf(session, identifier, config, order_id=None):
     payment = await session.scalar(
         select(Payment)
         .where(Payment.id == identifier)
+        .with_for_update()
         .options(undefer(Payment.receipt_pdf), undefer(Payment.receipt_snapshot))
         .execution_options(populate_existing=True)
     )
@@ -343,6 +344,15 @@ async def ensure_pdf(session, identifier, config, order_id=None):
         raise ResourceNotFoundError()
     data = payment.receipt_snapshot
     pdf, digest = payment.receipt_pdf, payment.receipt_sha256
+    if pdf is None:
+        # Share the durable render lease with downloads and WhatsApp attachments.
+        now = datetime.now(UTC)
+        if payment.receipt_next_attempt and payment.receipt_next_attempt > now:
+            await session.rollback()
+            raise ProviderUnavailableError(
+                "Receipt is being prepared. Try again shortly."
+            )
+        payment.receipt_next_attempt = now + timedelta(minutes=5)
     if pdf is None and not data:
         order = await session.get(Order, payment.order_id)
         items = (
@@ -390,14 +400,5 @@ async def generate_next(session, config):
     )
     if not payment:
         return 0
-    identifier = payment.id
-    payment.receipt_next_attempt = now + timedelta(minutes=5)
-    await session.commit()
-    try:
-        await ensure_pdf(session, identifier, config)
-    except Exception as exc:  # noqa: BLE001 - release the worker for unrelated jobs
-        await session.rollback()
-        logging.getLogger(__name__).error(
-            "Receipt generation deferred", extra={"exception_class": type(exc).__name__}
-        )
+    await ensure_pdf(session, payment.id, config)
     return 1
