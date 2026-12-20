@@ -12,7 +12,7 @@ export const navigation: NavItem[] = [
   { label: "Procurement", href: "/procurement", permissions: ["batches.read", "moq_campaigns.read"], icon: PackageCheck, group: "Purchasing", ready: true },
   { label: "FX and pricing", href: "/pricing", permissions: ["exchange_rates.read", "pricing.update", "offers.read"], icon: SlidersHorizontal, group: "Purchasing", ready: true },
   { label: "Payments", href: "/payments", permissions: ["payments.read"], icon: CreditCard, group: "Finance", ready: true },
-  { label: "Refunds and rollovers", href: "/refunds", permissions: ["refunds.read", "rollovers.read"], icon: RotateCcw, group: "Finance", ready: true },
+  { label: "Refunds and rollovers", href: "/admin/refunds", permissions: ["refunds.read", "rollovers.read"], icon: RotateCcw, group: "Finance", ready: true },
   { label: "Reports", href: "/reports", permissions: ["reports.orders.read", "reports.procurement.read", "financial_reports.read"], icon: BarChart3, group: "Business", ready: true },
   { label: "Notifications", href: "/notifications", permissions: ["notifications.read"], icon: Bell, group: "Business", ready: true },
   { label: "Staff", href: "/staff", permissions: ["users.read"], icon: Users, group: "Administration", ready: true },

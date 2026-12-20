@@ -24,6 +24,9 @@ from app.db.mixins import TimestampMixin
 class PurchaseOffer(TimestampMixin, Base):
     __tablename__ = "purchase_offers"
     __table_args__ = (
+        CheckConstraint(
+            "deleted_at IS NULL OR NOT is_active", name="ck_deleted_offer_inactive"
+        ),
         Index("ix_purchase_offers_variant_id", "variant_id"),
         Index("ix_purchase_offers_batch_id", "batch_id"),
         Index("ix_purchase_offers_moq_campaign_id", "moq_campaign_id"),
@@ -81,6 +84,7 @@ class PurchaseOffer(TimestampMixin, Base):
     )
     pending_pricing_snapshot: Mapped[dict | None] = mapped_column(JSONB)
     min_order_quantity: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     price_updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")

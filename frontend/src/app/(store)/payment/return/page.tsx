@@ -1,30 +1,130 @@
 "use client";
-import Link from "next/link";
-import { Suspense, useEffect, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useEffect, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { PAYMENT_RETURN_CONTEXT_KEY, parsePaymentReturnContext, paymentReturnReference, paymentState, type PaymentVerification } from "@/features/storefront/contracts";
-import { publicError, verifyPayment } from "@/features/storefront/api";
-import { MoneyText, StoreContainer } from "@/features/storefront/ui";
-function ReturnContent() {
-  const params = useSearchParams(); const [reference, setReference] = useState(params.get("order") ?? ""), [phone, setPhone] = useState(""), [paymentRef, setPaymentRef] = useState(paymentReturnReference(params)), [pending, setPending] = useState(false), [result, setResult] = useState<PaymentVerification | null>(null), [error, setError] = useState<string | null>(null);
-  const returnReference = paymentReturnReference(params); const autoVerificationAttempted = useRef<string | null>(null);
-  const verifyMutation = useMutation({ mutationFn: ({ reference, phone, paymentRef }: { reference: string; phone: string; paymentRef: string }) => verifyPayment(reference, phone, paymentRef) });
+import { StoreContainer, MoneyText } from "@/features/storefront/ui";
+import { OrderCard, paymentLabel } from "@/features/storefront/payment-action";
+import { paymentReturnReference, PAYMENT_RETURN_CONTEXT_KEY } from "@/features/storefront/contracts";
+import { guest, type Summary } from "@/features/storefront/journey";
+function Return() {
+  const params = useSearchParams();
+  const ref = paymentReturnReference(new URLSearchParams(params.toString()));
+  const [mock, simulate] = useState(process.env.NODE_ENV !== "production" && params.get("mock") === "1"),
+    [error, fail] = useState(false),
+    [busy, lock] = useState(false);
   useEffect(() => {
-    if (!returnReference || autoVerificationAttempted.current === returnReference) return;
-    const context = parsePaymentReturnContext(sessionStorage.getItem(PAYMENT_RETURN_CONTEXT_KEY), returnReference);
-    if (!context) return;
-    autoVerificationAttempted.current = returnReference;
-    setReference(context.orderReference); setPhone(context.phone); setPaymentRef(context.paymentReference); setPending(true); setError(null);
-    void verifyPayment(context.orderReference, context.phone, context.paymentReference).then(value => {
-      setResult(value);
-      sessionStorage.removeItem(PAYMENT_RETURN_CONTEXT_KEY);
-    }).catch(failure => setError(publicError(failure))).finally(() => setPending(false));
-  }, [returnReference]);
-  async function check(event: React.FormEvent) { event.preventDefault(); if (pending) return; setPending(true); setError(null); setResult(null); try { setResult(await verifyMutation.mutateAsync({ reference: reference.trim(), phone: phone.trim(), paymentRef: paymentRef.trim() })); } catch (failure) { setError(publicError(failure)); } finally { setPending(false); } }
-  const confirmed = result && paymentState(result) === "verified"; const failed = result && paymentState(result) === "failed";
-  return <StoreContainer className="max-w-2xl py-12"><h1 className="text-3xl font-black">Check payment</h1><p className="mt-3 text-sm text-[#62706d]">A provider redirect is not a payment receipt. We ask the backend to verify the payment and apply it to your order.</p><form className="mt-7 space-y-4 rounded-2xl border border-[#e8e4da] bg-white p-5" onSubmit={event => void check(event)}><label className="block text-sm">Order reference<Input className="mt-1" required minLength={32} maxLength={32} value={reference} onChange={e => setReference(e.target.value)} /></label><label className="block text-sm">Order phone number<Input className="mt-1" required minLength={8} maxLength={32} type="tel" value={phone} onChange={e => setPhone(e.target.value)} /></label><label className="block text-sm">Payment reference<Input className="mt-1" required minLength={8} value={paymentRef} onChange={e => setPaymentRef(e.target.value)} /></label><Button disabled={pending}>{pending ? "Verifying…" : "Verify with provider"}</Button></form>{error && <div role="alert" className="mt-5 rounded-xl bg-rose-50 p-4 text-sm text-rose-800">{error}</div>}{result && <div role="status" className={`mt-5 rounded-2xl border p-5 ${confirmed ? "border-emerald-200 bg-emerald-50" : failed ? "border-rose-200 bg-rose-50" : "border-amber-200 bg-amber-50"}`}><h2 className="text-xl font-bold">{confirmed ? "Payment verified" : result.requires_review ? "Payment needs review" : failed ? "Payment failed" : "Payment still pending"}</h2><p className="mt-2 text-sm">Provider status: {result.payment_status}. Order status: {result.status.replaceAll("_", " ")}.</p>{confirmed && <p className="mt-2 text-sm">Applied to order: <MoneyText value={result.paid_amount} /> · remaining: <MoneyText value={result.outstanding_balance} /></p>}{result.requires_review && <p className="mt-2 text-sm">The provider result needs staff reconciliation. Do not start another payment until this attempt is resolved.</p>}{!confirmed && !failed && !result.requires_review && <p className="mt-2 text-sm">A pending result does not confirm payment. Check again later with this reference.</p>}</div>}<Link href="/orders/track" className="mt-6 inline-block text-sm font-semibold text-[#176b62] underline">Track your order</Link></StoreContainer>;
+    sessionStorage.removeItem(PAYMENT_RETURN_CONTEXT_KEY);
+  }, []);
+  const result = useQuery({
+    queryKey: ["payment-check", ref],
+    queryFn: () => guest<Summary>("verify", { payment_reference: ref }),
+    enabled: !!ref && !mock,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: (q) => {
+      const attempt = q.state.data?.attempts.find((a) => a.reference === ref);
+      return !q.state.error && attempt?.status === "pending" && !attempt.review && q.state.dataUpdateCount < 4
+        ? 2000 * 2 ** (q.state.dataUpdateCount - 1)
+        : false;
+    },
+  });
+  const attempt = result.data?.attempts.find((a) => a.reference === ref);
+  return (
+    <StoreContainer className="max-w-3xl space-y-5 py-8">
+      {mock && ref ? (
+        <>
+          <h1 className="text-2xl font-bold">Local mock payment</h1>
+          {["successful", "failed", "pending"].map((outcome) => (
+            <Button
+              key={outcome}
+              disabled={busy}
+              onClick={async () => {
+                lock(true);
+                try {
+                  await guest("mock", { payment_reference: ref, outcome });
+                  simulate(false);
+                } catch {
+                  fail(true);
+                } finally {
+                  lock(false);
+                }
+              }}
+            >
+              {outcome}
+            </Button>
+          ))}
+          {error && <p>Mock unavailable.</p>}
+        </>
+      ) : (
+        <>
+          <h1 role="status" className="text-3xl font-black">
+            {!ref
+              ? "Invalid or conflicting payment reference"
+              : attempt
+                ? paymentLabel(attempt)
+                : result.isFetching
+                  ? "Checking payment…"
+                  : "Payment status unavailable"}
+          </h1>
+          {result.data?.allocations && attempt?.combined_reference && (
+            <section className="space-y-3 rounded-xl border bg-white p-4">
+              <h2 className="text-xl font-bold">One payment · {result.data.allocations.length} orders</h2>
+              <p>
+                Combined amount before fees <MoneyText value={attempt.combined_total} />
+              </p>
+              {result.data.allocations.map((row) => (
+                <div className="flex flex-wrap justify-between gap-2 border-t pt-2" key={row.reference}>
+                  <div className="min-w-0">
+                    <strong className="capitalize">
+                      {row.name === "moq" ? "Group buy" : row.name.replaceAll("_", " ")}
+                    </strong>
+                    <p className="break-all text-xs">{row.reference}</p>
+                  </div>
+                  <span>
+                    {attempt.receipt ? "Credited" : "Requested"}{" "}
+                    <MoneyText value={attempt.receipt ? row.credited : row.amount} />
+                  </span>
+                </div>
+              ))}
+              <Link className="block font-semibold underline" href="/my-orders">
+                View all orders and receipts
+              </Link>
+            </section>
+          )}
+          {result.data && attempt && !result.data.allocations ? (
+            <OrderCard key={result.dataUpdatedAt} initial={result.data} returnRef={ref} />
+          ) : (
+            !result.data?.allocations &&
+            !result.isFetching && (
+              <p>
+                We can’t confirm this payment from this browser. Verification can continue in the background.
+                Check your order before paying again.
+              </p>
+            )
+          )}
+          {ref && (!attempt || (attempt.status === "pending" && !attempt.review)) && (
+            <Button disabled={result.isFetching} onClick={() => void result.refetch()}>
+              Check status
+            </Button>
+          )}
+        </>
+      )}
+      <div className="flex flex-wrap gap-4 font-bold underline">
+        <Link href="/my-orders">My Orders & remaining payments</Link>
+        <Link href="/orders/track">Track order</Link>
+        <Link href="/shop">Continue shopping</Link>
+      </div>
+    </StoreContainer>
+  );
 }
-export default function PaymentReturnPage() { return <Suspense fallback={<StoreContainer className="py-10 sm:py-14">Loading…</StoreContainer>}><ReturnContent /></Suspense>; }
+export default function Page() {
+  return (
+    <Suspense fallback={<p>Checking payment…</p>}>
+      <Return />
+    </Suspense>
+  );
+}

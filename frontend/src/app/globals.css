@@ -2,29 +2,257 @@
 @tailwind components;
 @tailwind utilities;
 
-:root { --ink: #182538; --muted: #657286; --canvas: #f5f7fa; --surface: #ffffff; --line: #dce3ea; --brand: #1b5c82; }
-* { box-sizing: border-box; }
-html, body { min-height: 100%; }
-body { margin: 0; background: var(--canvas); color: var(--ink); }
+:root {
+  --ink: #182538;
+  --muted: #657286;
+  --canvas: #f5f7fa;
+  --surface: #ffffff;
+  --line: #dce3ea;
+  --brand: #1b5c82;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  min-height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+}
 
-/* Customer storefront palette and interaction treatment, isolated from admin. */
-.storefront { background: #fbfaf5; color: #19352f; }
-.storefront main { min-height: 40vh; }
-.storefront main h1, .storefront main h2, .storefront main h3 { letter-spacing: -.035em; }
-.storefront main input, .storefront main select { accent-color: #168071; }
-.storefront main input:focus-visible, .storefront main select:focus-visible,
-.storefront main button:focus-visible, .storefront main a:focus-visible,
-.storefront header button:focus-visible, .storefront header a:focus-visible {
-  outline: 2px solid #168071;
+/* Only the public store inherits the API palette. System colours cover first paint. */
+.storefront {
+  --primary: DarkSlateGray;
+  --canvas: FloralWhite;
+  --card: white;
+  --ink: CanvasText;
+  --accent: Gold;
+  --accentInk: black;
+  --mint: Honeydew;
+  --peach: PapayaWhip;
+  --butter: Cornsilk;
+  --secondary: SandyBrown;
+  --highlight: SaddleBrown;
+  --muted: DimGray;
+  --border: Gainsboro;
+  --hover: Teal;
+  --pressed: MidnightBlue;
+  --focus: Highlight;
+  --radius: 0.85rem;
+  --gap: 1rem;
+  --cart: clamp(320px, 25vw, 380px);
+  --shadow: 0 5px 22px rgb(0 0 0/0.07);
+  --brand: var(--primary);
+  --line: var(--border);
+  --font-size: 1rem;
+  --ratio: 5/4;
+  --ring: 3px;
+  --motion: 0.15s;
+  --control: 44px;
+  --selected: var(--mint);
+  --disabled: GrayText;
+  --error: FireBrick;
+  --loading: var(--border);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: var(--font-size);
+}
+.storefront :is([id], :focus-visible) {
+  scroll-margin-top: calc(var(--nav-height, 8rem) + 1rem);
+}
+.storefront main {
+  min-height: 40vh;
+  container-type: inline-size;
+}
+.storefront :is(h1, h2, h3) {
+  letter-spacing: -0.035em;
+}
+.storefront :focus-visible,
+.storefront header form:focus-within {
+  outline: var(--ring) solid var(--focus);
   outline-offset: 3px;
 }
-.storefront header form:focus-within { outline: 2px solid #168071; outline-offset: 3px; }
-.storefront main button:not(:disabled), .storefront main a { transition: color .18s, background-color .18s, border-color .18s, box-shadow .18s, transform .18s; }
-.storefront main button:disabled { cursor: not-allowed; opacity: .6; }
-.storefront main .bg-white { box-shadow: 0 3px 16px rgba(19, 60, 51, .035); }
-.storefront main button.bg-brand { background: #113e39; border-radius: 9999px; padding: .75rem 1.4rem; }
-.storefront main button.bg-brand:hover { background: #176b60; opacity: 1; }
-.storefront main button.border-line { border-color: #bfd1c3; border-radius: 9999px; }
-@media (prefers-reduced-motion: reduce) {
-  .storefront *, .storefront *::before, .storefront *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+.storefront input {
+  accent-color: var(--primary);
 }
+.storefront button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.storefront .bg-white {
+  background-color: var(--card);
+}
+.storefront .shop-fit img {
+  object-fit: contain;
+  padding: var(--gap);
+}
+.shop-product {
+  border-color: var(--border);
+  box-shadow: var(--shadow);
+}
+.shop-product > a > div {
+  aspect-ratio: var(--ratio);
+}
+.shop-primary,
+.shop-checkout,
+.storefront button.bg-brand,
+.shop-bar {
+  background: var(--primary);
+  color: var(--card);
+  border-radius: var(--radius);
+  padding: 0.7rem 0.8rem;
+  min-height: var(--control);
+  font-weight: 700;
+  font-size: 0.9rem;
+  transition: background-color var(--motion);
+}
+.shop-primary:hover,
+.storefront button.bg-brand:hover {
+  background: var(--hover);
+}
+.shop-primary:active {
+  background: var(--pressed);
+}
+.shop-checkout {
+  background: var(--accent);
+  color: var(--accentInk);
+}
+.shop-checkout:hover {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.shop-sheet {
+  margin: auto;
+  width: min(95vw, 36rem);
+  max-height: 90dvh;
+  background: var(--card);
+  color: var(--ink);
+  border-radius: var(--radius);
+  overscroll-behavior: contain;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.shop-sheet::backdrop {
+  background: rgb(0 0 0/0.48);
+}
+.shop-rail,
+.shop-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.shop-panel {
+  flex: 1;
+}
+.shop-sheet .shop-panel {
+  max-height: 75dvh;
+}
+.shop-rail {
+  display: none;
+}
+.shop-bar {
+  position: fixed;
+  bottom: max(0.65rem, env(safe-area-inset-bottom));
+  left: 4%;
+  width: 92%;
+  z-index: 20;
+  box-shadow: var(--shadow);
+}
+.shop-layout {
+  padding-bottom: 5rem;
+}
+.storefront:has(dialog[open], input:focus, textarea:focus) .shop-bar {
+  display: none;
+}
+@media (max-width: 640px) {
+  .shop-sheet {
+    margin: auto 0 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: var(--radius) var(--radius) 0 0;
+  }
+}
+@media (min-width: 1120px) {
+  .shop-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--cart);
+    align-items: start;
+    max-width: 1680px;
+    margin: auto;
+    padding: 0 var(--gap) 0 0;
+  }
+  .shop-layout.folded {
+    grid-template-columns: minmax(0, 1fr) 155px;
+  }
+  .shop-bar {
+    display: none;
+  }
+  .shop-rail {
+    display: flex;
+    position: sticky;
+    top: calc(var(--nav-height, 5rem) + 1rem);
+    max-height: calc(100dvh - var(--nav-height, 5rem) - 2rem);
+    margin-top: 1rem;
+    overflow: hidden;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+}
+@container (max-width:1120px) {
+  .grid:has(> .shop-product) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  }
+}
+@container (max-width:550px) {
+  .grid:has(> .shop-product) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .storefront * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (max-width: 1119px) {
+  html:has(.shop-bar) {
+    scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+  .storefront:has(.shop-bar) {
+    padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+  }
+  .shop-layout :is(button, a, input) {
+    scroll-margin-block: 5rem;
+  }
+  .shop-sheet .shop-panel {
+    max-height: calc(87dvh - 5rem);
+  }
+}
+.storefront footer :focus-visible {
+  outline-color: var(--accent);
+}
+.storefront .shop-product small {
+  overflow-wrap: anywhere;
+}
+.storefront .shop-product span {
+  overflow-wrap: anywhere;
+}
+.storefront .shop-panel > div:last-child {
+  max-height: 48dvh;
+  overflow: auto;
+}
+.storefront .shop-sheet {
+  overflow-y: auto;
+}
+
+/* Keep scroll regions and touch behaviour intact. */
+* { scrollbar-width: thin; scrollbar-color: #829c99 transparent; }
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-thumb { background: #829c99; border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: #456762; }
+@media (forced-colors: active) { * { scrollbar-color: auto; } }

@@ -38,7 +38,7 @@ def validate_image(data: bytes, content_type: str | None) -> str:
 
 
 class R2ImageStore:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, *, thumbnail=False):
         required = (
             settings.r2_account_id,
             settings.r2_bucket_name,
@@ -71,9 +71,9 @@ class R2ImageStore:
             region_name="auto",
             config=Config(
                 signature_version="s3v4",
-                connect_timeout=5,
-                read_timeout=20,
-                retries={"max_attempts": 2},
+                connect_timeout=1 if thumbnail else 5,
+                read_timeout=2 if thumbnail else 20,
+                retries={"max_attempts": 0 if thumbnail else 2},
             ),
         )
 

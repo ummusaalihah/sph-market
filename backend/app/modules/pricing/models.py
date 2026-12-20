@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Numeric,
     String,
     Uuid,
@@ -27,6 +28,11 @@ class CurrencySettings(Base):
             "update_mode IN ('manual', 'automatic')", name="ck_currency_update_mode"
         ),
     )
+    revision: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    next_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(80))
+    failures: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     currency_code: Mapped[str] = mapped_column(String(3), primary_key=True)
     update_mode: Mapped[str] = mapped_column(
         String(10), server_default=text("'manual'")

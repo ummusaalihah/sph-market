@@ -15,6 +15,7 @@ from app.modules.procurement.models import (
     ProcurementReceipt,
 )
 from app.modules.refunds.models import Refund, RefundTransaction
+from app.modules.reporting.costs import OrderCost
 from app.modules.rollovers.models import OrderRollover
 from app.modules.settings.models import BusinessSettings
 
@@ -30,6 +31,7 @@ __all__ = [
     "MoqCampaign",
     "Notification",
     "Order",
+    "OrderCost",
     "OrderItem",
     "OrderRollover",
     "Payment",

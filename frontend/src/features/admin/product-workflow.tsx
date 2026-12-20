@@ -1,119 +1,470 @@
 "use client";
-
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Check, ImagePlus, Package, Plus } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { ArrowLeft, ArrowRight, CheckCircle, Circle, AlertTriangle, XCircle, Package } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { api, ApiError } from "@/lib/api/client";
-import { lagosDateTimeToIso } from "./date-range";
 import { productSchema, suggestSlug } from "./contracts";
-import { DateText, ErrorNotice, FormField, Money, QueryPanel, Status, useAdminMutation, useAllowed, useResource, type Page } from "./shared";
+import {
+  ErrorNotice,
+  FormField,
+  QueryPanel,
+  Status,
+  useAdminMutation,
+  useAllowed,
+  useResource,
+} from "./shared";
+import { selectStyle, type Product, type Category, type Readiness } from "./product-types";
+import { Field, useUnsaved } from "./product-fields";
+import { VariantsStep } from "./product-variants";
+import { OffersStep } from "./product-offers";
+import { PricingStep, ReviewStep } from "./product-pricing";
 
-type Step = 0 | 1 | 2 | 3 | 4;
-const steps = ["Basic information", "Variants and images", "Purchase options", "Pricing", "Review and publish"] as const;
-interface Product { id: string; name: string; slug: string; description: string | null; category_id: string | null; is_active: boolean; variants: Variant[]; images: ImageRef[] }
-interface Category { id: string; name: string; slug: string; is_active: boolean }
-interface Variant { id: string; name: string; sku: string; attributes: Record<string, string>; stock_quantity?: number; is_active: boolean }
-interface ImageRef { id: string; image_url: string; variant_id: string | null; alt_text: string | null; sort_order: number }
-interface Batch { id: string; name: string; reference: string; status: string; closes_at: string; shipping_method: string; estimated_arrival_at: string | null }
-interface Campaign { id: string; name: string; batch_id: string; status: string; min_quantity: number; qualification_mode: string }
-interface Offer { id: string; variant_id: string; purchase_type: "in_stock" | "preorder" | "moq"; batch_id: string | null; moq_campaign_id: string | null; min_order_quantity: number; selling_price: string; shipping_fee: string; is_active: boolean; pending_price?: string | null; pricing_mode?: string; supplier_price?: string | null; supplier_currency?: string | null; estimated_expenses?: string; markup_percentage?: string | null; pending_pricing_snapshot?: { fingerprint: string } | null }
-interface Readiness { ready: boolean; issues: string[]; eligible_offer_count: number }
-interface PricePreview { fingerprint: string; inputs: { selling_price: string; shipping_fee: string; exchange_rate?: string } }
-
+const steps = [
+  "Basic information",
+  "Variants and images",
+  "Purchase options",
+  "Pricing",
+  "Review and publish",
+];
+const hashes = ["basic", "variants", "offers", "pricing", "review"];
 export function ProductWorkflow({ id }: { id?: string }) {
-  const router = useRouter();
-  const [step, setStep] = useState<Step>(0);
-  useEffect(() => { if (window.location.hash === "#variants") setStep(1); }, []);
-  const canCreate = useAllowed("products.create");
-  const canRead = useAllowed("products.read");
-  const canPublish = useAllowed("products.publish");
-  const product = useResource<Product>(["product", id], id && canRead ? `/admin/products/${id}` : null);
-  const readiness = useResource<Readiness>(["product-readiness", id], id && canRead ? `/admin/products/${id}/readiness` : null);
-  const canManageCategories = useAllowed("categories.manage");
-  const categories = useResource<Category[]>(["categories"], canManageCategories ? "/admin/categories" : null);
-  const action = useAdminMutation();
-  if (!canRead || (!id && !canCreate)) return <Card role="alert">Product setup is unavailable for this account.</Card>;
-  const current = product.data;
-  return <div className="mx-auto max-w-7xl space-y-5"><Link href="/products" className="inline-flex items-center gap-2 text-sm font-semibold text-brand"><ArrowLeft size={16}/> Products</Link><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-brand">Catalogue setup</p><h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">{current?.name ?? "Create a product"}</h1><p className="mt-1 text-sm text-muted">Save a draft, then add variants, purchase options and approved pricing.</p></div>{current && <Status value={current.is_active ? "published" : "draft"} />}</div>
-    <nav aria-label="Product setup steps" className="overflow-x-auto"><ol className="flex min-w-[660px] gap-2">{steps.map((label, index) => <li key={label} className="flex-1"><button type="button" disabled={!id && index > 0} onClick={() => setStep(index as Step)} aria-current={step === index ? "step" : undefined} className={`flex min-h-12 w-full items-center gap-2 rounded-xl border px-3 text-left text-xs font-semibold transition ${step === index ? "border-brand bg-blue-50 text-brand" : "border-line bg-white text-muted hover:border-brand"}`}><span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${step === index ? "bg-brand text-white" : "bg-canvas"}`}>{index + 1}</span>{label}</button></li>)}</ol></nav>
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]"><div className="space-y-5">{step === 0 && (id && !current ? <QueryPanel query={product}>{item => <BasicStep key={item.id} product={item} categories={categories.data ?? []} canCreateCategory={canManageCategories} onSaved={() => setStep(1)} />}</QueryPanel> : <BasicStep key={current?.id ?? "new"} product={current} categories={categories.data ?? []} canCreateCategory={canManageCategories} onSaved={saved => { if (!id) router.replace(`/products/${saved.id}/edit#variants`); setStep(1); }} />)}{step > 0 && !id && <Card>Save basic information to continue.</Card>}{id && step > 0 && <QueryPanel query={product}>{item => <>{step === 1 && <VariantsStep product={item} />}{step === 2 && <OffersStep product={item} />}{step === 3 && <PricingStep product={item} />}{step === 4 && <ReviewStep product={item} readiness={readiness.data} canPublish={canPublish} />}</>}</QueryPanel>}<ErrorNotice error={action.error} /><div className="flex flex-wrap justify-between gap-2 border-t border-line pt-4"><Button variant="outline" disabled={step === 0} onClick={() => setStep((step - 1) as Step)}><ArrowLeft size={16}/> Back</Button><div className="flex gap-2">{step > 0 && <Button variant="outline" asChild><Link href="/products">Close draft</Link></Button>}{step < 4 && <Button disabled={!id} onClick={() => setStep((step + 1) as Step)}>Continue <ArrowRight size={16}/></Button>}</div></div></div><aside className="h-fit space-y-4 lg:sticky lg:top-24"><Card className="space-y-3"><div className="flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-canvas">{current?.images?.[0] ? <Image unoptimized src={current.images[0].image_url} alt={current.images[0].alt_text || current.name} width={280} height={280} className="h-full w-full object-cover" /> : <Package size={48} className="text-muted"/>}</div><p className="font-bold">{current?.name || "Product preview"}</p><p className="line-clamp-3 text-sm text-muted">{current?.description || "Description and images will appear here as you build the product."}</p>{current?.is_active && <Link href={`/shop/${current.slug}`} className="text-sm font-semibold text-brand underline">View storefront listing</Link>}</Card><Card><h2 className="text-sm font-bold">Readiness</h2><ul className="mt-3 space-y-2 text-xs">{[Boolean(current?.name && current.slug), Boolean(current?.variants?.length), Boolean(readiness.data?.ready), Boolean(current?.is_active)].map((done, index) => <li key={index} className="flex items-center gap-2"><Check size={14} className={done ? "text-emerald-700" : "text-muted"}/>{["Product details saved", "Variant ready", "Eligible active offer", "Published"][index]}</li>)}</ul><p className="mt-3 text-xs text-muted">The backend checks offer, stock and price eligibility before publication. Images are recommended; current publication policy does not require them.</p></Card></aside></div></div>;
-}
-function BasicStep({ product, categories, canCreateCategory, onSaved }: { product?: Product; categories: Category[]; canCreateCategory: boolean; onSaved: (product: Product) => void }) {
-  const [name, setName] = useState(product?.name ?? ""); const [slug, setSlug] = useState(product?.slug ?? ""); const [slugEdited, setSlugEdited] = useState(Boolean(product)); const [categoryId, setCategoryId] = useState(product?.category_id ?? ""); const [description, setDescription] = useState(product?.description ?? ""); const [newCategory, setNewCategory] = useState(""); const [error, setError] = useState<string | null>(null); const action = useAdminMutation();
-  async function save(event: FormEvent) { event.preventDefault(); const parsed = productSchema.safeParse({ name, slug, category_id: categoryId, description }); if (!parsed.success) { setError("Enter a name and a lowercase hyphenated page address."); return; } setError(null); const saved = await action.execute<Product>({ path: product ? `/admin/products/${product.id}` : "/admin/products", method: product ? "PATCH" : "POST", body: { name: parsed.data.name, slug: parsed.data.slug, category_id: categoryId || null, description: description || null } }); if (saved) onSaved(saved); }
-  return <Card className="space-y-5"><div><h2 className="text-xl font-bold">Basic information</h2><p className="mt-1 text-sm text-muted">Start with the essentials. You can return and edit the draft later.</p></div><form onSubmit={save} className="space-y-4"><FormField label="Product name"><Input required value={name} onChange={event => { setName(event.target.value); if (!slugEdited) setSlug(suggestSlug(event.target.value)); }}/></FormField><div className="grid gap-4 sm:grid-cols-2"><FormField label="Category"><select className="w-full rounded-lg border border-line bg-white p-2.5" value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">No category</option>{categoryId && !categories.some(category => category.id === categoryId) && <option value={categoryId}>Current category</option>}{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></FormField><FormField label="Page address" hint="Changing a published address can break existing links."><Input required pattern="[a-z0-9]+(-[a-z0-9]+)*" value={slug} onChange={event => { setSlugEdited(true); setSlug(event.target.value); }}/></FormField></div><FormField label="Description"><textarea className="min-h-32 w-full rounded-lg border border-line bg-white p-3" value={description} onChange={event => setDescription(event.target.value)}/></FormField>{canCreateCategory && <details className="rounded-lg border border-line p-3"><summary className="cursor-pointer text-sm font-semibold">Create a category</summary><div className="mt-3 flex gap-2"><Input aria-label="New category name" value={newCategory} onChange={event => setNewCategory(event.target.value)} placeholder="Category name"/><Button type="button" variant="outline" disabled={!newCategory.trim() || action.pending} onClick={async () => { const created = await action.execute<Category>({ path: "/admin/categories", method: "POST", body: { name: newCategory.trim(), slug: suggestSlug(newCategory), description: null } }); if (created) { setCategoryId(created.id); setNewCategory(""); } }}>Add</Button></div></details>}<ErrorNotice error={error ?? action.error}/><Button type="submit" disabled={action.pending}>{action.pending ? "Saving…" : "Save draft and continue"}</Button></form></Card>;
-}
-function VariantsStep({ product }: { product: Product }) {
-  const client = useQueryClient(); const action = useAdminMutation(); const [name, setName] = useState(""); const [sku, setSku] = useState(""); const [color, setColor] = useState(""); const [size, setSize] = useState(""); const [variantId, setVariantId] = useState(""); const [alt, setAlt] = useState(""); const [file, setFile] = useState<File | null>(null); const [preview, setPreview] = useState(""); const fileInput = useRef<HTMLInputElement>(null); const [uploading, setUploading] = useState(false); const [uploadError, setUploadError] = useState<string | null>(null);
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
-  async function upload(event: FormEvent) { event.preventDefault(); if (!file) return; setUploading(true); setUploadError(null); try { const body = new FormData(); body.append("file", file); body.append("sort_order", String(product.images.length)); if (variantId) body.append("variant_id", variantId); if (alt.trim()) body.append("alt_text", alt.trim()); await api.request(`/admin/products/${product.id}/images/upload`, { method: "POST", body }); await client.invalidateQueries({ queryKey: ["admin", "product", product.id] }); setFile(null); setPreview(""); setAlt(""); if (fileInput.current) fileInput.current.value = ""; } catch (failure) { setUploadError(failure instanceof ApiError ? failure.message : "Image upload failed."); } finally { setUploading(false); } }
-  return <div className="space-y-5"><Card><h2 className="text-xl font-bold">Variants</h2><p className="mt-1 text-sm text-muted">Products without visible options still use a default variant. Keep existing sold variants for order history.</p><div className="mt-4 grid gap-2 sm:grid-cols-2">{product.variants.map(variant => <div key={variant.id} className="rounded-lg border border-line p-3 text-sm"><strong>{variant.name}</strong><p className="text-muted">{variant.sku}</p></div>)}</div>{product.variants.length === 0 && <Button className="mt-4" type="button" variant="outline" disabled={action.pending} onClick={() => void action.execute({ path: `/admin/products/${product.id}/variants`, method: "POST", body: { name: "Default", sku: `${product.slug.toUpperCase()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`, attributes: {} } })}>Add default variant</Button>}<form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={async event => { event.preventDefault(); const attributes = Object.fromEntries([["color", color.trim()], ["size", size.trim()]].filter(([, value]) => value)); const created = await action.execute<Variant>({ path: `/admin/products/${product.id}/variants`, method: "POST", body: { name, sku, attributes } }); if (created) { setName(""); setSku(""); setColor(""); setSize(""); } }}><FormField label="Variant name"><Input required value={name} onChange={event => setName(event.target.value)} placeholder="Default, Black, Large…"/></FormField><FormField label="SKU"><Input required value={sku} onChange={event => setSku(event.target.value)}/></FormField><FormField label="Color (optional)"><Input value={color} onChange={event => setColor(event.target.value)}/></FormField><FormField label="Size (optional)"><Input value={size} onChange={event => setSize(event.target.value)}/></FormField><Button type="submit" disabled={action.pending}><Plus size={16}/> Add variant</Button></form><ErrorNotice error={action.error}/></Card><Card><h2 className="text-xl font-bold">Product images</h2><p className="mt-1 text-sm text-muted">JPEG, PNG or WebP, up to 5 MiB. Uploaded files use configured durable storage.</p><div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{product.images.map(image => <div key={image.id} className="overflow-hidden rounded-lg border border-line"><Image unoptimized src={image.image_url} alt={image.alt_text || product.name} width={180} height={180} className="aspect-square w-full object-cover"/><p className="truncate px-2 pt-2 text-xs text-muted">{product.variants.find(variant => variant.id === image.variant_id)?.name ?? "All variants"}</p><div className="flex flex-wrap gap-1 p-2"><ImageReorderControls productId={product.id} images={product.images} imageId={image.id}/><Button type="button" variant="outline" disabled={action.pending} onClick={() => void action.execute({ path: `/admin/images/${image.id}`, method: "DELETE", confirm: "Remove this image from the product?" })}>Remove</Button></div></div>)}</div><form onSubmit={upload} className="mt-4 grid gap-3 sm:grid-cols-2"><FormField label="Upload image"><Input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" required onChange={event => { const chosen = event.target.files?.[0] ?? null; setFile(chosen); setPreview(chosen ? URL.createObjectURL(chosen) : ""); }}/></FormField><FormField label="Show for variant"><select className="w-full rounded-lg border border-line bg-white p-2.5" value={variantId} onChange={event => setVariantId(event.target.value)}><option value="">All variants</option>{product.variants.map(variant => <option key={variant.id} value={variant.id}>{variant.name}</option>)}</select></FormField>{preview && <Image unoptimized src={preview} alt="Selected product image preview" width={160} height={160} className="h-36 w-36 rounded-lg object-cover"/>}<FormField label="Alternative text"><Input value={alt} onChange={event => setAlt(event.target.value)}/></FormField><Button type="submit" disabled={!file || uploading}><ImagePlus size={16}/>{uploading ? "Uploading…" : "Upload image"}</Button></form><ErrorNotice error={uploadError}/></Card></div>;
-}
-function ImageReorderControls({ productId, images, imageId }: { productId: string; images: ImageRef[]; imageId: string }) {
-  const action = useAdminMutation();
-  const ordered = [...images].sort((a, b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id));
-  const index = ordered.findIndex(image => image.id === imageId);
-  function move(to: number) {
-    const ids = ordered.map(image => image.id);
-    ids.splice(to, 0, ids.splice(index, 1)[0]);
-    void action.execute({ path: `/admin/products/${productId}/images/order`, method: "PATCH", body: { image_ids: ids } });
+  const router = useRouter(),
+    [step, setStep] = useState(0),
+    [visited, setVisited] = useState<number[]>([]),
+    [changed, setChanged] = useState<number[]>([]);
+  const canCreate = useAllowed("products.create"),
+    canRead = useAllowed("products.read"),
+    canPublish = useAllowed("products.publish"),
+    canManage = useAllowed("categories.manage"),
+    canEdit = useAllowed("products.update");
+  const product = useResource<Product>(["product", id], id && canRead ? "/admin/products/" + id : null);
+  const check = useResource<Readiness>(
+    ["product-readiness", id],
+    id && canRead ? "/admin/products/" + id + "/readiness" : null,
+  );
+  const categories = useResource<Category[]>(
+    [canManage ? "categories" : "public-categories"],
+    canManage ? "/admin/categories" : "/categories",
+  );
+  const current = product.data,
+    readiness = check.data;
+  const done = [
+    !!current,
+    !!current?.variants.some((v) => v.is_active),
+    !!readiness?.offer_count,
+    !!readiness?.priced_count,
+    !!readiness?.ready,
+  ];
+  const dirty = (index: number, value: boolean) =>
+    setChanged((old) => (value ? [...new Set([...old, index])] : old.filter((i) => i !== index)));
+  useUnsaved(changed.length > 0);
+  function go(index: number) {
+    setStep(index);
+    setVisited((old) => [...new Set([...old, index])]);
+    if (id) {
+      history.replaceState(history.state, "", "#" + hashes[index]);
+      sessionStorage.setItem("product-step:" + id, hashes[index]);
+    }
   }
-  return <div className="flex flex-wrap gap-1">{index === 0 && <span className="w-full text-xs font-semibold text-brand">Cover image</span>}<Button type="button" variant="outline" disabled={action.pending || index <= 0} onClick={() => move(0)}>Make cover</Button><Button type="button" variant="outline" disabled={action.pending || index <= 0} onClick={() => move(index - 1)}>Earlier</Button><Button type="button" variant="outline" disabled={action.pending || index >= ordered.length - 1} onClick={() => move(index + 1)}>Later</Button><ErrorNotice error={action.error}/></div>;
+  useEffect(() => {
+    if (id) {
+      const index = hashes.indexOf(
+        location.hash.slice(1) || sessionStorage.getItem("product-step:" + id) || "basic",
+      );
+      setStep(Math.max(index, 0));
+      setVisited([Math.max(index, 0)]);
+    }
+  }, [id]);
+  useEffect(() => {
+    if (id) document.title = "Edit Product – " + steps[step] + " | SPH Market Admin";
+  }, [id, step]);
+  if (!canRead || (!id && !canCreate))
+    return <Card role="alert">Product setup is unavailable for this account.</Card>;
+  const basic = (
+    <BasicStep
+      key={id ?? "new"}
+      product={current}
+      disabled={!!id && !canEdit}
+      categories={categories.data ?? []}
+      canCreateCategory={canManage}
+      dirty={(value) => dirty(0, value)}
+      onSaved={(saved, next) => {
+        dirty(0, false);
+        if (!id) router.replace("/products/" + saved.id + "/edit#" + (next ? "variants" : "basic"));
+        else if (next) go(1);
+      }}
+    />
+  );
+  const fix = !done[1] ? 1 : !done[2] ? 2 : !done[3] ? 3 : 2;
+  return (
+    <div className="mx-auto max-w-7xl space-y-5">
+      <Link href="/products" className="inline-flex items-center gap-2 text-sm font-semibold text-brand">
+        <ArrowLeft size={16} /> Products
+      </Link>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">{current?.name ?? (id ? "Edit product" : "Create a product")}</h1>
+        <Status
+          value={
+            current?.is_active
+              ? "Published"
+              : changed.length
+                ? "Unsaved changes"
+                : id
+                  ? "Draft"
+                  : "New product"
+          }
+        />
+      </header>
+      <nav aria-label="Product setup steps" className="overflow-x-auto">
+        <ol className="flex min-w-[680px] gap-2">
+          {steps.map((label, index) => (
+            <li key={label} className="flex-1">
+              <button
+                type="button"
+                disabled={!id && index > 0}
+                onClick={() => go(index)}
+                aria-current={step === index ? "step" : undefined}
+                className={
+                  "flex min-h-16 w-full items-center gap-2 rounded-xl border px-3 text-left text-xs font-semibold disabled:opacity-50 " +
+                  (step === index ? "border-brand bg-blue-50 text-brand" : "border-line bg-white text-muted")
+                }
+              >
+                {changed.includes(index) ? (
+                  <AlertTriangle aria-label="Unsaved changes" size={17} className="shrink-0 text-amber-700" />
+                ) : done[index] ? (
+                  <CheckCircle aria-label="Completed" size={17} className="shrink-0 text-green-700" />
+                ) : (
+                  <span aria-label={!id && index ? "Unavailable" : "Incomplete"}>{index + 1}</span>
+                )}
+                {label}
+              </button>
+            </li>
+          ))}
+        </ol>
+      </nav>
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_270px]">
+        <div className="min-w-0 space-y-5">
+          {categories.isError && (
+            <Button variant="outline" onClick={() => void categories.refetch()}>
+              Retry loading categories
+            </Button>
+          )}
+          {!id ? (
+            basic
+          ) : (
+            <QueryPanel query={product}>
+              {(item) => (
+                <>
+                  <div hidden={step !== 0}>{basic}</div>
+                  {visited.includes(1) && (
+                    <div hidden={step !== 1}>
+                      <VariantsStep product={item} dirty={(value) => dirty(1, value)} />
+                    </div>
+                  )}
+                  {visited.includes(2) && (
+                    <div hidden={step !== 2}>
+                      <OffersStep product={item} dirty={(value) => dirty(2, value)} />
+                    </div>
+                  )}
+                  {visited.includes(3) && (
+                    <div hidden={step !== 3}>
+                      <PricingStep product={item} dirty={(value) => dirty(3, value)} />
+                    </div>
+                  )}
+                  {step === 4 && (
+                    <ReviewStep
+                      product={item}
+                      category={categories.data?.find((c) => c.id === item.category_id)?.name}
+                      readiness={readiness}
+                      canPublish={canPublish}
+                      go={go}
+                      dirty={changed.length > 0}
+                    />
+                  )}
+                </>
+              )}
+            </QueryPanel>
+          )}
+          <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-4">
+            {step > 0 && (
+              <Button variant="outline" onClick={() => go(step - 1)}>
+                <ArrowLeft size={16} />
+                Back
+              </Button>
+            )}
+            <Button asChild variant="outline">
+              <Link href="/products">
+                {!id ? "Cancel" : current?.is_active ? "Close editor" : "Close draft"}
+              </Link>
+            </Button>
+            {step > 0 && step < 4 && (
+              <Button onClick={() => go(step + 1)}>
+                {step === 3 ? "Review" : "Continue"}
+                <ArrowRight size={16} />
+              </Button>
+            )}
+          </div>
+        </div>
+        <aside className="h-fit space-y-4 lg:sticky lg:top-24">
+          <Card className="space-y-3">
+            {current?.images[0] ? (
+              <Image
+                unoptimized
+                src={current.images[0].image_url}
+                alt={current.images[0].alt_text || current.name}
+                width={280}
+                height={280}
+                className="aspect-square w-full rounded-lg object-cover"
+              />
+            ) : (
+              <Package size={40} className="text-muted" />
+            )}
+            <p className="font-bold">{current?.name || "Product preview"}</p>
+            <p className="line-clamp-4 whitespace-pre-wrap text-sm text-muted">{current?.description}</p>
+          </Card>
+          <Card>
+            <h2 className="text-sm font-bold">Publication readiness · {done.filter(Boolean).length}/5</h2>
+            {check.isError && (
+              <Button variant="outline" onClick={() => void check.refetch()}>
+                Retry readiness check
+              </Button>
+            )}
+            <ul className="my-3 space-y-3 text-xs">
+              {[
+                "Product information saved",
+                "Active variant",
+                "Purchase options configured",
+                readiness?.pending_count && !done[3] ? "Pricing awaiting approval" : "Approved price",
+                "Eligible for publication",
+              ].map((label, i) => (
+                <li key={label} className="flex items-center gap-2">
+                  {done[i] ? (
+                    <CheckCircle size={16} aria-label="Completed" className="text-green-700" />
+                  ) : i === 4 && readiness ? (
+                    <XCircle size={16} aria-label="Blocked" className="text-red-700" />
+                  ) : i === 3 && readiness?.pending_count ? (
+                    <AlertTriangle aria-label="Requires attention" size={16} className="text-amber-700" />
+                  ) : (
+                    <Circle size={16} aria-label="Incomplete" className="text-muted" />
+                  )}
+                  {label}
+                  {!done[i] && id && (
+                    <button
+                      className="ml-auto font-semibold text-brand underline"
+                      onClick={() => go(i === 4 ? fix : i)}
+                    >
+                      Fix
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {readiness?.issues.map((issue) => (
+              <p key={issue} className="mb-2 text-xs text-red-700">
+                {issue}{" "}
+                <button className="underline" onClick={() => go(issue.includes("Category") ? 0 : fix)}>
+                  Fix
+                </button>
+              </p>
+            ))}
+            {!current?.images.length && (
+              <p className="text-xs text-muted">Images are recommended and optional.</p>
+            )}
+          </Card>
+        </aside>
+      </div>
+    </div>
+  );
 }
-function OffersStep({ product }: { product: Product }) {
-  const batches = useResource<Batch[]>(["batches"], useAllowed("batches.read") ? "/admin/batches" : null);
-  const campaigns = useResource<Campaign[]>(["campaigns"], useAllowed("moq_campaigns.read") ? "/admin/moq-campaigns" : null);
-  const [variantId, setVariantId] = useState(""); const [type, setType] = useState<Offer["purchase_type"]>("in_stock"); const [batchId, setBatchId] = useState(""); const [campaignId, setCampaignId] = useState(""); const [minimum, setMinimum] = useState("1"); const action = useAdminMutation();
-  const variant = product.variants.find(row => row.id === variantId);
-  return <div className="space-y-5"><Card><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-bold">Purchase options</h2><p className="mt-1 text-sm text-muted">A variant can have independent stock, preorder and MOQ offers.</p></div><Link href="/procurement" target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-brand underline">Open procurement workspace</Link></div><ContextProcurement batchId={batchId} onBatch={id => { setBatchId(id); setType("preorder"); }} onCampaign={id => { setCampaignId(id); setType("moq"); }} /><form onSubmit={async event => { event.preventDefault(); const created = await action.execute<Offer>({ path: "/admin/offers", method: "POST", body: { variant_id: variantId, purchase_type: type, batch_id: type === "in_stock" ? null : batchId, moq_campaign_id: type === "moq" ? campaignId : null, min_order_quantity: Number(minimum) } }); if (created) { setVariantId(""); setBatchId(""); setCampaignId(""); } }} className="mt-5 grid gap-4 sm:grid-cols-2"><FormField label="Product variant"><select required className="w-full rounded-lg border border-line bg-white p-2.5" value={variantId} onChange={event => setVariantId(event.target.value)}><option value="">Choose variant</option>{product.variants.filter(row => row.is_active).map(row => <option key={row.id} value={row.id}>{row.name} · {row.sku}</option>)}</select></FormField><FormField label="Purchase type"><select className="w-full rounded-lg border border-line bg-white p-2.5" value={type} onChange={event => { setType(event.target.value as Offer["purchase_type"]); setBatchId(""); setCampaignId(""); }}><option value="in_stock">Stock</option><option value="preorder">Preorder</option><option value="moq">MOQ group purchase</option></select></FormField><FormField label="Minimum quantity"><Input required type="number" min="1" value={minimum} onChange={event => setMinimum(event.target.value)}/></FormField>{type !== "in_stock" && <FormField label="Batch"><select required className="w-full rounded-lg border border-line bg-white p-2.5" value={batchId} onChange={event => { setBatchId(event.target.value); setCampaignId(""); }}><option value="">Choose batch</option>{batches.data?.filter(row => ["draft", "open"].includes(row.status)).map(row => <option key={row.id} value={row.id}>{row.reference} · {row.name}</option>)}</select></FormField>}{type === "moq" && <FormField label="Campaign"><select required className="w-full rounded-lg border border-line bg-white p-2.5" value={campaignId} onChange={event => setCampaignId(event.target.value)}><option value="">Choose campaign</option>{campaigns.data?.filter(row => row.batch_id === batchId && ["draft", "open"].includes(row.status)).map(row => <option key={row.id} value={row.id}>{row.name} · {row.qualification_mode} · minimum {row.min_quantity}</option>)}</select></FormField>}<div className="sm:col-span-2">{type !== "in_stock" && batchId && <p className="mb-3 text-sm text-muted">{batches.data?.find(row => row.id === batchId)?.shipping_method} freight · closes <DateText value={batches.data?.find(row => row.id === batchId)?.closes_at}/></p>}<Button type="submit" disabled={action.pending || !variant}>Add purchase option</Button></div></form><ErrorNotice error={action.error}/></Card>{product.variants.map(row => <VariantOffers key={row.id} variant={row}/>)}</div>;
-}
-function ContextProcurement({ batchId, onBatch, onCampaign }: { batchId: string; onBatch: (id: string) => void; onCampaign: (id: string) => void }) {
-  const canCreateBatch = useAllowed("batches.create");
-  const canCreateCampaign = useAllowed("moq_campaigns.manage");
-  const batchAction = useAdminMutation();
-  const campaignAction = useAdminMutation();
-  const [name, setName] = useState("");
-  const [shipping, setShipping] = useState("air");
-  const [closes, setCloses] = useState("");
-  const [arrival, setArrival] = useState("");
-  const [campaignName, setCampaignName] = useState("");
-  const [minimum, setMinimum] = useState("1");
-  const [mode, setMode] = useState("pooled");
-  const [validation, setValidation] = useState<string | null>(null);
-  if (!canCreateBatch && !canCreateCampaign) return null;
-  async function createBatch(event: FormEvent) {
+
+function BasicStep({
+  product,
+  categories,
+  disabled,
+  canCreateCategory,
+  dirty,
+  onSaved,
+}: {
+  product?: Product;
+  categories: Category[];
+  disabled: boolean;
+  canCreateCategory: boolean;
+  dirty: (value: boolean) => void;
+  onSaved: (p: Product, next: boolean) => void;
+}) {
+  const [name, setName] = useState(product?.name ?? ""),
+    [slug, setSlug] = useState(product?.slug ?? ""),
+    [manual, setManual] = useState(!!product),
+    [category, setCategory] = useState(product?.category_id ?? ""),
+    [description, setDescription] = useState(product?.description ?? ""),
+    [newCategory, setNewCategory] = useState(""),
+    [origin, setOrigin] = useState(""),
+    [status, setStatus] = useState(""),
+    action = useAdminMutation(),
+    create = useAdminMutation();
+  useEffect(() => setOrigin(process.env.NEXT_PUBLIC_STOREFRONT_URL || location.origin), []);
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (arrival && lagosDateTimeToIso(arrival) <= lagosDateTimeToIso(closes)) { setValidation("Estimated arrival must be after closing."); return; }
-    setValidation(null);
-    const created = await batchAction.execute<Batch>({ path: "/admin/batches", method: "POST", body: { name: name.trim(), shipping_method: shipping, closes_at: lagosDateTimeToIso(closes), estimated_arrival_at: arrival ? lagosDateTimeToIso(arrival) : null, description: null } });
-    if (created) { onBatch(created.id); setName(""); setCloses(""); setArrival(""); }
+    const next = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "next";
+    const parsed = productSchema.safeParse({ name, slug, category_id: category, description });
+    if (!parsed.success) {
+      setStatus("Check the product name and URL.");
+      return;
+    }
+    const saved = await action.execute<Product>({
+      path: product ? "/admin/products/" + product.id : "/admin/products",
+      method: product ? "PATCH" : "POST",
+      body: { ...parsed.data, category_id: category || null, description: description || null },
+    });
+    if (saved) {
+      setStatus(product?.is_active ? "Changes saved" : "Draft saved");
+      onSaved(saved, next);
+    }
   }
-  async function createCampaign(event: FormEvent) {
-    event.preventDefault();
-    if (!batchId) { setValidation("Choose or create a batch first."); return; }
-    setValidation(null);
-    const created = await campaignAction.execute<Campaign>({ path: "/admin/moq-campaigns", method: "POST", body: { batch_id: batchId, name: campaignName.trim(), min_quantity: Number(minimum), qualification_mode: mode, description: null, terms: null } });
-    if (created) { onCampaign(created.id); setCampaignName(""); }
-  }
-  return <div className="mt-4 grid gap-3 sm:grid-cols-2">
-    {canCreateBatch && <details className="rounded-lg border border-line p-3"><summary className="cursor-pointer text-sm font-semibold">Create a batch here</summary><form onSubmit={createBatch} className="mt-3 space-y-3"><FormField label="Batch name"><Input required value={name} onChange={event => setName(event.target.value)}/></FormField><FormField label="Shipping channel"><select className="w-full rounded-lg border border-line bg-white p-2.5" value={shipping} onChange={event => setShipping(event.target.value)}><option value="air">Air</option><option value="sea">Sea</option></select></FormField><FormField label="Closing date and time (Africa/Lagos)"><Input required type="datetime-local" value={closes} onChange={event => setCloses(event.target.value)}/></FormField><FormField label="Estimated arrival (Africa/Lagos)"><Input type="datetime-local" value={arrival} onChange={event => setArrival(event.target.value)}/></FormField><Button disabled={batchAction.pending}>Save batch draft</Button><ErrorNotice error={validation ?? batchAction.error}/></form></details>}
-    {canCreateCampaign && <details className="rounded-lg border border-line p-3"><summary className="cursor-pointer text-sm font-semibold">Create an MOQ campaign here</summary><form onSubmit={createCampaign} className="mt-3 space-y-3"><p className="text-xs text-muted">Uses the batch selected below. Open the batch and campaign in procurement when ready for orders.</p><FormField label="Campaign name"><Input required value={campaignName} onChange={event => setCampaignName(event.target.value)}/></FormField><FormField label="Minimum units"><Input required type="number" min="1" value={minimum} onChange={event => setMinimum(event.target.value)}/></FormField><FormField label="Qualification"><select className="w-full rounded-lg border border-line bg-white p-2.5" value={mode} onChange={event => setMode(event.target.value)}><option value="pooled">Pooled qualifying orders</option><option value="single_buyer">One qualifying order</option></select></FormField><Button disabled={!batchId || campaignAction.pending}>Save campaign draft</Button><ErrorNotice error={validation ?? campaignAction.error}/></form></details>}
-  </div>;
+  return (
+    <Card className="space-y-4">
+      <h2 className="text-xl font-bold">Basic information</h2>
+      <form onSubmit={save}>
+        <fieldset
+          className="space-y-4"
+          disabled={disabled || action.pending || create.pending}
+          onChange={() => {
+            dirty(true);
+            setStatus("Unsaved changes");
+            action.clearError();
+          }}
+        >
+          <Field
+            label="Product name (required)"
+            name="name"
+            errors={action.fields}
+            required
+            maxLength={200}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (!manual) setSlug(suggestSlug(e.target.value));
+            }}
+          />
+          <FormField label="Category (optional)">
+            <select className={selectStyle} value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="">No category</option>
+              {category && !categories.some((c) => c.id === category) && (
+                <option value={category}>Current category</option>
+              )}
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {c.is_active === false ? " (inactive)" : ""}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          {canCreateCategory && (
+            <details>
+              <summary className="cursor-pointer text-sm font-semibold text-brand">Create a category</summary>
+              <div className="mt-2 flex gap-2">
+                <Input
+                  aria-label="New category name"
+                  placeholder="Category name"
+                  maxLength={100}
+                  value={newCategory}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.preventDefault();
+                  }}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!suggestSlug(newCategory) || create.pending}
+                  onClick={async () => {
+                    const c = await create.execute<Category>({
+                      path: "/admin/categories",
+                      method: "POST",
+                      body: { name: newCategory.trim(), slug: suggestSlug(newCategory) },
+                    });
+                    if (c) {
+                      setCategory(c.id);
+                      setNewCategory("");
+                    }
+                  }}
+                >
+                  {create.pending ? "Adding…" : "Add"}
+                </Button>
+              </div>
+              <ErrorNotice error={create.error} />
+            </details>
+          )}
+          <Field
+            label="Product URL (required)"
+            name="slug"
+            errors={action.fields}
+            required
+            maxLength={250}
+            pattern="[a-z0-9]+(-[a-z0-9]+)*"
+            value={slug}
+            onChange={(e) => {
+              setManual(true);
+              setSlug(e.target.value);
+            }}
+          />
+          <p className="break-all text-sm text-muted">
+            {origin.replace(/\/$/, "")}/shop/{slug}
+          </p>
+          {product?.is_active && slug !== product.slug && (
+            <p className="text-sm text-amber-700">
+              Changing this published address can break existing links.
+            </p>
+          )}
+          <FormField label="Description (optional)">
+            <textarea
+              className="min-h-36 w-full rounded-lg border border-line p-3"
+              placeholder={
+                "Describe the product, then list key features on separate lines.\n• Capacity\n• Materials and care"
+              }
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </FormField>
+          <p role="status" className="text-sm">
+            {action.pending ? "Saving…" : action.error ? "Save failed" : status}
+          </p>
+          <ErrorNotice error={action.error} />
+          {!disabled && (
+            <div className="flex flex-wrap gap-2">
+              {product && status === "Unsaved changes" && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setName(product.name);
+                    setSlug(product.slug);
+                    setCategory(product.category_id ?? "");
+                    setDescription(product.description ?? "");
+                    setNewCategory("");
+                    dirty(false);
+                    setStatus("");
+                    action.clearError();
+                  }}
+                >
+                  Discard edits
+                </Button>
+              )}
+              <Button type="submit" variant="outline">
+                {product?.is_active ? "Save changes" : "Save draft"}
+              </Button>
+              <Button type="submit" value="next">
+                Save and continue
+              </Button>
+            </div>
+          )}
+        </fieldset>
+      </form>
+    </Card>
+  );
 }
-function VariantOffers({ variant }: { variant: Variant }) {
-  const offers = useResource<Page<Offer>>(["offers", variant.id], `/admin/offers?variant_id=${variant.id}&limit=100`); const action = useAdminMutation(); const [quantity, setQuantity] = useState(""); const [reason, setReason] = useState("Opening stock"); const retry = useRef<{ fingerprint: string; key: string } | null>(null);
-  async function adjust(event: FormEvent) { event.preventDefault(); const change = Number(quantity); if (!Number.isInteger(change) || change <= 0) return; const fingerprint = `${variant.id}:${change}:${reason}`; if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() }; const result = await action.execute({ path: `/admin/inventory/${variant.id}/adjustments`, method: "POST", body: { quantity_change: change, reason }, headers: { "Idempotency-Key": retry.current.key }, confirm: `Add ${change} units to ${variant.name}?` }); if (result) { setQuantity(""); retry.current = null; } }
-  return <Card className="space-y-3"><h3 className="font-bold">{variant.name} <span className="text-sm font-normal text-muted">{variant.sku}</span></h3><QueryPanel query={offers} empty="No offers for this variant yet.">{page => <div className="grid gap-3 sm:grid-cols-2">{page.items.map(offer => <div key={offer.id} className="rounded-lg border border-line p-3 text-sm"><div className="flex justify-between gap-2"><strong className="capitalize">{offer.purchase_type.replaceAll("_", " ")}</strong><Status value={offer.is_active}/></div><p className="mt-1">Price <Money value={offer.selling_price}/> · minimum {offer.min_order_quantity}</p>{offer.batch_id && <p className="text-xs text-muted">Linked batch: {offer.batch_id.slice(0, 8)}…</p>}<Button className="mt-2" variant="outline" disabled={action.pending} onClick={() => void action.execute({ path: `/admin/offers/${offer.id}/status`, method: "PATCH", body: { is_active: !offer.is_active }, confirm: `${offer.is_active ? "Deactivate" : "Activate"} this offer? Backend eligibility checks apply.` })}>{offer.is_active ? "Deactivate" : "Activate"}</Button></div>)}</div>}</QueryPanel>{offers.data?.items.some(offer => offer.purchase_type === "in_stock") && <form onSubmit={adjust} className="grid gap-2 border-t border-line pt-3 sm:grid-cols-[120px_1fr_auto] sm:items-end"><FormField label="Add stock units"><Input type="number" min="1" value={quantity} onChange={event => setQuantity(event.target.value)}/></FormField><FormField label="Audit reason"><Input value={reason} onChange={event => setReason(event.target.value)} required/></FormField><Button type="submit" disabled={!quantity || action.pending}>Record stock</Button></form>}<ErrorNotice error={action.error}/></Card>;
-}
-function PricingStep({ product }: { product: Product }) { return <div className="space-y-4"><Card><h2 className="text-xl font-bold">Pricing</h2><p className="mt-1 text-sm text-muted">Preview and save prices through the backend. Pending proposals require owner approval before publication.</p></Card>{product.variants.map(variant => <VariantPricing key={variant.id} variant={variant}/>)}</div>; }
-function VariantPricing({ variant }: { variant: Variant }) { const offers = useResource<Page<Offer>>(["offers", variant.id], `/admin/offers?variant_id=${variant.id}&limit=100`); return <QueryPanel query={offers} empty={`No offers for ${variant.name}. Add a purchase option first.`}>{page => <Card className="space-y-4"><h3 className="font-bold">{variant.name} · {variant.sku}</h3>{page.items.map(offer => <OfferPrice key={offer.id} offer={offer}/>)}</Card>}</QueryPanel>; }
-function OfferPrice({ offer }: { offer: Offer }) { const [mode, setMode] = useState(offer.pricing_mode ?? "fixed"); const [selling, setSelling] = useState(offer.selling_price); const [supplier, setSupplier] = useState(offer.supplier_price ?? ""); const [currency, setCurrency] = useState(offer.supplier_currency ?? ""); const [expenses, setExpenses] = useState(offer.estimated_expenses ?? "0.00"); const [markup, setMarkup] = useState(offer.markup_percentage ?? ""); const [shipping, setShipping] = useState(offer.shipping_fee); const [preview, setPreview] = useState<PricePreview | null>(null); const action = useAdminMutation(); const body = { pricing_mode: mode, selling_price: mode === "fixed" ? selling : null, supplier_price: mode === "dynamic" ? supplier : null, supplier_currency: mode === "dynamic" ? currency.toUpperCase() : null, estimated_expenses: expenses, markup_percentage: mode === "dynamic" && markup ? markup : null, shipping_fee: shipping };
-  return <div className="space-y-3 border-t border-line pt-4"><div className="flex justify-between gap-3"><strong className="text-sm capitalize">{offer.purchase_type.replaceAll("_", " ")}</strong><span className="text-sm">Current <Money value={offer.selling_price}/></span></div><div className="grid gap-3 sm:grid-cols-3"><FormField label="Price mode"><select className="w-full rounded-lg border border-line bg-white p-2.5" value={mode} onChange={event => { setMode(event.target.value); setPreview(null); }}><option value="fixed">Fixed</option><option value="dynamic">Dynamic</option></select></FormField>{mode === "fixed" ? <FormField label="Selling price"><Input inputMode="decimal" value={selling} onChange={event => { setSelling(event.target.value); setPreview(null); }}/></FormField> : <><FormField label="Supplier price"><Input inputMode="decimal" value={supplier} onChange={event => { setSupplier(event.target.value); setPreview(null); }}/></FormField><FormField label="Supplier currency"><Input maxLength={3} value={currency} onChange={event => { setCurrency(event.target.value); setPreview(null); }}/></FormField><FormField label="Estimated expenses"><Input inputMode="decimal" value={expenses} onChange={event => { setExpenses(event.target.value); setPreview(null); }}/></FormField><FormField label="Markup %"><Input inputMode="decimal" value={markup} onChange={event => { setMarkup(event.target.value); setPreview(null); }}/></FormField></>}<FormField label="Shipping fee"><Input inputMode="decimal" value={shipping} onChange={event => { setShipping(event.target.value); setPreview(null); }}/></FormField></div><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={action.pending} onClick={async () => { const result = await action.execute<PricePreview>({ path: `/admin/offers/${offer.id}/price-preview`, method: "POST", body }); if (result) setPreview(result); }}>Preview calculation</Button><Button disabled={action.pending || !preview} onClick={async () => { const saved = await action.execute({ path: `/admin/offers/${offer.id}/pricing`, method: "PATCH", body }); if (saved) setPreview(null); }}>Save pricing</Button></div>{preview && <p className="rounded-lg bg-blue-50 p-3 text-sm">Backend calculation: <Money value={preview.inputs.selling_price}/> plus shipping <Money value={preview.inputs.shipping_fee}/>{preview.inputs.exchange_rate ? ` · FX ${preview.inputs.exchange_rate}` : ""}</p>}{offer.pending_price && <p className="rounded-lg bg-amber-50 p-3 text-sm">Proposed price <Money value={offer.pending_price}/> awaits approval. <Link className="text-brand underline" href="/pricing">Review approvals</Link></p>}<ErrorNotice error={action.error}/></div>;
-}
-function ReviewStep({ product, readiness, canPublish }: { product: Product; readiness?: Readiness; canPublish: boolean }) { const action = useAdminMutation(); return <Card className="space-y-5"><div><h2 className="text-xl font-bold">Review and publish</h2><p className="mt-1 text-sm text-muted">The server validates category, variants, active offers, stock and current pricing before making this listing public.</p></div><div className="grid gap-3 sm:grid-cols-2"><div className="rounded-lg border border-line p-4"><p className="text-xs text-muted">Product</p><p className="font-bold">{product.name}</p><p className="text-sm text-muted">/{product.slug}</p></div><div className="rounded-lg border border-line p-4"><p className="text-xs text-muted">Variants</p><p className="font-bold">{product.variants.length}</p><p className="text-sm text-muted">{product.images.length} images</p></div></div>{readiness?.issues.map(issue => <p key={issue} className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{issue}</p>)}{!readiness && <p className="text-sm text-muted">Checking publication readiness…</p>}{canPublish && <Button disabled={action.pending || product.is_active || !readiness?.ready} onClick={() => void action.execute({ path: `/admin/products/${product.id}/status`, method: "PATCH", body: { is_active: true }, confirm: "Publish this product? The backend will validate eligible offers and current prices." })}>{product.is_active ? "Already published" : "Publish product"}</Button>}{product.is_active && <Link className="block text-sm font-semibold text-brand underline" href={`/shop/${product.slug}`}>View customer listing</Link>}<ErrorNotice error={action.error}/></Card>; }

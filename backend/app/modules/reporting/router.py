@@ -2,10 +2,12 @@
 import re
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,8 +16,12 @@ from app.modules.catalogue.router import staff_permission
 from app.modules.identity.dependencies import require_permission
 from app.modules.identity.models import User
 from app.modules.orders.models import Order
+from app.modules.orders.worklist import order_set
 from app.modules.procurement.models import ProcurementBatch
+from app.modules.reporting.costs import record_costs
 from app.modules.reporting.exports import csv_bytes, procurement_pdf_bytes, xlsx_bytes
+from app.modules.reporting.financial import LAGOS, METRICS
+from app.modules.reporting.order_files import order_file
 from app.modules.reporting.service import (
     activity_series,
     cash_refund_series,
@@ -144,9 +150,24 @@ async def supplier_export_pdf(batch_id: UUID | None = None, campaign_id: UUID | 
 
 
 @router.get("/admin/reports/financial")
-async def financial(start_date: date | None = None, end_date: date | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(require_permission("financial_reports.read"))):
+async def financial(metric:str|None=None,currency:str|None=Query(None,pattern="^[A-Z]{3}$"),offset:int=Query(0,ge=0),start_date: date | None = None, end_date: date | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(require_permission("financial_reports.read"))):
     start, end = bounds(start_date, end_date)
-    return await financial_report(session, start, end)
+    if metric is not None and metric not in METRICS:
+        raise HTTPException(422,"Unknown financial measure")
+    return await financial_report(session, start, end,metric=metric,currency=currency,offset=offset)
+
+Amount=Annotated[Decimal,Field(ge=0,max_digits=14,decimal_places=2)]
+class DirectCosts(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    goods:Amount
+    freight:Amount
+    other:Amount
+    currency:str=Field(pattern="^[A-Z]{3}$")
+    version:int=Field(ge=0)
+
+@router.patch("/admin/reports/financial/orders/{identifier}/costs")
+async def update_costs(identifier:UUID,payload:DirectCosts,request:Request,session:AsyncSession=Depends(get_db),user:User=Depends(require_permission("financial_reports.read"))):
+    return await record_costs(session,identifier,user,payload,request.state.request_id)
 
 
 async def _order_export(session: AsyncSession, start_date: date | None, end_date: date | None, status: str | None, batch_id: UUID | None, fmt: str) -> Response:
@@ -167,23 +188,38 @@ async def _order_export(session: AsyncSession, start_date: date | None, end_date
 
 
 @router.get("/admin/reports/orders/export")
-async def export_orders(start_date: date | None = None, end_date: date | None = None, status: str | None = None, batch_id: UUID | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("reports.orders.read"))):
+async def export_orders(view: str | None = None, queue: str | None = None, orders=Depends(order_set), start_date: date | None = None, end_date: date | None = None, status: str | None = None, batch_id: UUID | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("reports.orders.read"))):
+    if view:
+        if not any(p.code == "orders.read" for p in user.role.permissions):
+            raise HTTPException(403)
+        return await order_file(session, orders, queue, view, "csv", MAX_EXPORT_ROWS)
     return await _order_export(session, start_date, end_date, status, batch_id, "csv")
 
 
 @router.get("/admin/reports/orders/export.xlsx")
-async def export_orders_xlsx(start_date: date | None = None, end_date: date | None = None, status: str | None = None, batch_id: UUID | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("reports.orders.read"))):
+async def export_orders_xlsx(view: str | None = None, queue: str | None = None, orders=Depends(order_set), start_date: date | None = None, end_date: date | None = None, status: str | None = None, batch_id: UUID | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("reports.orders.read"))):
+    if view:
+        if not any(p.code == "orders.read" for p in user.role.permissions):
+            raise HTTPException(403)
+        return await order_file(session, orders, queue, view, "xlsx", MAX_EXPORT_ROWS)
     return await _order_export(session, start_date, end_date, status, batch_id, "xlsx")
 
 
 async def _financial_export(session: AsyncSession, start_date: date | None, end_date: date | None, fmt: str) -> Response:
     start, end = bounds(start_date, end_date)
     report = await financial_report(session, start, end)
-    rows = [[section, metric, currency, Decimal(amount)] for section in ("period", "current") for metric, totals in report[section].items() for currency, amount in totals.items()]
-    if len(rows) > MAX_EXPORT_ROWS:
-        raise HTTPException(status_code=413, detail="Export exceeds 10,000 rows; narrow the filters")
-    headers = ["Section", "Metric", "Currency", "Amount"]
-    data = csv_bytes(headers, rows) if fmt == "csv" else xlsx_bytes(headers, rows)
+    window=f"{start.astimezone(LAGOS).date()} to {end.astimezone(LAGOS).date()-timedelta(days=1)} WAT"
+    snapshot=report["as_of"].astimezone(LAGOS).strftime("%Y-%m-%d %H:%M WAT")
+    headers=["Time basis","Dates or snapshot","Section","Measure","Unit","Amount","Explanation"]
+    rows=[]
+    for key,definition in METRICS.items():
+        current=definition["scope"]=="current"
+        for code,amount in report[definition["scope"]][key].items():
+            unit="%" if definition["unit"]=="percent" else code
+            rows.append(["Now" if current else "Selected period",snapshot if current else window,definition["group"],definition["title"],unit if unit!="%" else code+" %",Decimal(amount) if amount is not None else "Unknown",definition["description"]])
+    if len(rows)>MAX_EXPORT_ROWS:
+        raise HTTPException(413,"Too many report rows")
+    data=csv_bytes(headers,rows) if fmt=="csv" else xlsx_bytes(headers,rows,title="Financial report")
     content_type = "text/csv; charset=utf-8" if fmt == "csv" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     return Response(data, media_type=content_type, headers={"Content-Disposition": f'attachment; filename="financial.{fmt}"'})
 

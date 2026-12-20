@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.orders.models import Order
@@ -20,7 +20,7 @@ async def close_expired_batch(session: AsyncSession) -> int:
     )
     pending_webhook = (
         select(WebhookInbox.id)
-        .join(Payment, Payment.reference == WebhookInbox.reference)
+        .join(Payment, func.coalesce(Payment.combined_reference,Payment.reference) == WebhookInbox.reference)
         .join(Order, Order.id == Payment.order_id)
         .where(
             Order.batch_id == ProcurementBatch.id,

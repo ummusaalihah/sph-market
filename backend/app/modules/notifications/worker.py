@@ -18,15 +18,40 @@ from app.modules.orders.models import Order
 
 
 async def _lock_notification(session: AsyncSession, identifier: UUID) -> Notification:
-    row = await session.scalar(select(Notification).where(Notification.id == identifier).with_for_update().execution_options(populate_existing=True))
+    row = await session.scalar(
+        select(Notification)
+        .where(Notification.id == identifier)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if row is None:
         raise RuntimeError("Notification disappeared during delivery")
     return row
 
 
-async def process_notification_work(session: AsyncSession, provider: NotificationProvider, templates: dict[str, str] | None = None) -> int:
+async def process_notification_work(
+    session: AsyncSession,
+    provider: NotificationProvider,
+    templates: dict[str, str] | None = None,
+    *,
+    config=None,
+    amount_templates: list[str] | None = None,
+) -> int:
     now = datetime.now(UTC)
-    record = await session.scalar(select(Notification).where(or_((Notification.status == "pending") & (Notification.next_retry_at <= now), (Notification.status == "processing") & (Notification.processing_lease_until <= now))).order_by(Notification.created_at, Notification.id).limit(1).with_for_update(skip_locked=True))
+    record = await session.scalar(
+        select(Notification)
+        .where(
+            or_(
+                (Notification.status == "pending")
+                & (Notification.next_retry_at <= now),
+                (Notification.status == "processing")
+                & (Notification.processing_lease_until <= now),
+            )
+        )
+        .order_by(Notification.created_at, Notification.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
     if record is None:
         await session.rollback()
         return 0
@@ -41,7 +66,11 @@ async def process_notification_work(session: AsyncSession, provider: Notificatio
     order = await session.get(Order, record.order_id)
     customer = await session.get(Customer, order.customer_id) if order else None
     template = (templates or {}).get(record.event_type)
-    if customer is None or customer.whatsapp_consent_at is None:
+    if (
+        customer is None
+        or customer.whatsapp_consent_at is None
+        or order.messaging_allowed is False
+    ):
         record.status = "failed"
         record.requires_review = True
         record.last_error = "messaging_consent_missing"
@@ -65,7 +94,16 @@ async def process_notification_work(session: AsyncSession, provider: Notificatio
         record.next_retry_at = None
         await session.commit()
         return 1
-    if not template or template != record.template_name:
+    parameter_key = (
+        "amount_parameters"
+        if record.event_type in (amount_templates or [])
+        else "parameters"
+    )
+    if (
+        not template
+        or template != record.template_name
+        or parameter_key not in record.payload
+    ):
         record.status = "failed"
         record.requires_review = True
         record.last_error = "approved_template_missing"
@@ -83,11 +121,50 @@ async def process_notification_work(session: AsyncSession, provider: Notificatio
     record.attempt_count += 1
     attempt = record.attempt_count
     record.processing_lease_until = now + timedelta(minutes=2)
-    identifier, recipient, language, parameters = record.id, record.recipient_phone, record.template_language, record.payload["parameters"]
+    identifier, recipient, language, parameters = (
+        record.id,
+        record.recipient_phone,
+        record.template_language,
+        record.payload[parameter_key],
+    )
+    attach = config and record.event_type in config.whatsapp_document_templates
+    payment_id, order_id = record.payment_id, record.order_id
     await session.commit()
     try:
-        result = await provider.send(recipient, template, language, parameters)
-    except (TransientNotificationError, PermanentNotificationError, UncertainNotificationError) as exc:
+        options = {}
+        if attach:
+            from app.modules.orders.receipt import ensure_pdf
+
+            if not payment_id:
+                raise PermanentNotificationError("receipt_not_linked")
+            try:
+                options["document"] = await ensure_pdf(
+                    session, payment_id, config, order_id
+                )
+            except Exception as exc:
+                await session.rollback()
+                raise TransientNotificationError("receipt_unavailable") from exc
+            allowed = await session.scalar(
+                select(Customer.whatsapp_consent_at)
+                .join(Order, Order.customer_id == Customer.id)
+                .where(
+                    Order.id == order_id,
+                    Order.messaging_allowed.is_not(False),
+                    Customer.phone_number == recipient,
+                    Order.customer_phone == recipient,
+                )
+            )
+            await session.commit()
+            if not allowed:
+                raise PermanentNotificationError("messaging_consent_missing")
+        result = await provider.send(
+            recipient, template, language, parameters, **options
+        )
+    except (
+        TransientNotificationError,
+        PermanentNotificationError,
+        UncertainNotificationError,
+    ) as exc:
         row = await _lock_notification(session, identifier)
         row.processing_lease_until = None
         if isinstance(exc, TransientNotificationError) and attempt < 5:
@@ -100,8 +177,14 @@ async def process_notification_work(session: AsyncSession, provider: Notificatio
         else:
             row.status = "failed"
             row.next_retry_at = None
-            row.requires_review = isinstance(exc, (PermanentNotificationError, UncertainNotificationError))
-            row.last_error = str(exc) if not isinstance(exc, UncertainNotificationError) else "send_outcome_unknown"
+            row.requires_review = isinstance(
+                exc, (PermanentNotificationError, UncertainNotificationError)
+            )
+            row.last_error = (
+                str(exc)
+                if not isinstance(exc, UncertainNotificationError)
+                else "send_outcome_unknown"
+            )
         await session.commit()
         return 1
     row = await _lock_notification(session, identifier)

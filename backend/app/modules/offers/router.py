@@ -1,5 +1,4 @@
 # ruff: noqa: B008
-from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -9,13 +8,22 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
+from app.modules.audit.models import AuditLog
 from app.modules.catalogue.models import ProductVariant
 from app.modules.catalogue.router import staff_permission
-from app.modules.catalogue.service import get_required, mutate
-from app.modules.identity.dependencies import current_user
+from app.modules.catalogue.service import mutate
+from app.modules.identity.dependencies import current_user, require_permission
 from app.modules.identity.models import User
 from app.modules.offers.models import PurchaseOffer
-from app.modules.offers.service import eligible, set_offer_status
+from app.modules.offers.service import (
+    activation_issue,
+    check_activation,
+    create_offers,
+    delete_offer,
+    eligible,
+    get_offer,
+    set_offer_status,
+)
 from app.modules.procurement.models import MoqCampaign, ProcurementBatch
 
 router = APIRouter(tags=["offers"])
@@ -111,7 +119,7 @@ async def offers(
 ):
     if limit < 1 or limit > 100 or offset < 0:
         raise HTTPException(422)
-    query = select(PurchaseOffer)
+    query = select(PurchaseOffer).where(PurchaseOffer.deleted_at.is_(None))
     if variant_id:
         query = query.where(PurchaseOffer.variant_id == variant_id)
     if purchase_type:
@@ -119,15 +127,50 @@ async def offers(
     if is_active is not None:
         query = query.where(PurchaseOffer.is_active == is_active)
     total = await session.scalar(select(func.count()).select_from(query.subquery()))
-    rows = (
-        await session.scalars(
-            query.order_by(PurchaseOffer.created_at, PurchaseOffer.id)
+    entries = (
+        await session.execute(
+            query.add_columns(ProductVariant, ProcurementBatch, MoqCampaign)
+            .join(ProductVariant, ProductVariant.id == PurchaseOffer.variant_id)
+            .outerjoin(ProcurementBatch, ProcurementBatch.id == PurchaseOffer.batch_id)
+            .outerjoin(MoqCampaign, MoqCampaign.id == PurchaseOffer.moq_campaign_id)
+            .order_by(PurchaseOffer.created_at, PurchaseOffer.id)
             .limit(limit)
             .offset(offset)
         )
     ).all()
+    items = [
+        {
+            **output(row, user.role.name == "owner"),
+            "activation_issue": activation_issue(row, variant, batch, campaign),
+        }
+        for row, variant, batch, campaign in entries
+    ]
+    if items and user.role.name == "owner":
+        revisions = await session.execute(
+            select(AuditLog.entity_id, AuditLog.action)
+            .where(
+                AuditLog.entity_type == "purchase_offers",
+                AuditLog.entity_id.in_([str(item["id"]) for item in items]),
+                AuditLog.action.in_(
+                    (
+                        "pricing.reject",
+                        "pricing.approve",
+                        "pricing.publish",
+                        "pricing.propose",
+                    )
+                ),
+            )
+            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        )
+        latest = {}
+        for identifier, action in revisions:
+            latest.setdefault(identifier, action)
+        for item in items:
+            item["last_proposal_rejected"] = (
+                latest.get(str(item["id"])) == "pricing.reject"
+            )
     return {
-        "items": [output(row, user.role.name == "owner") for row in rows],
+        "items": items,
         "total": total,
         "limit": limit,
         "offset": offset,
@@ -140,50 +183,45 @@ async def offer(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("offers.read")),
 ):
-    return output(
-        await get_required(session, PurchaseOffer, identifier),
-        user.role.name == "owner",
-    )
+    row = await get_offer(session, identifier)
+    return {
+        **output(row, user.role.name == "owner"),
+        "activation_issue": await check_activation(session, row),
+    }
+
+
+@router.delete("/admin/offers/{identifier}")
+async def remove_offer(
+    identifier: UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("offers.deactivate")),
+):
+    await delete_offer(session, identifier, user.id, request.state.request_id)
+    return {"id": identifier, "deleted": True}
 
 
 @router.post("/admin/offers", status_code=201)
 async def add_offer(
-    payload: OfferCreate,
+    payload: OfferCreate | list[OfferCreate],
     request: Request,
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("offers.create")),
 ):
-    await get_required(session, ProductVariant, payload.variant_id)
-    if payload.purchase_type == "in_stock":
-        if payload.batch_id or payload.moq_campaign_id:
-            raise HTTPException(422)
-    else:
-        if (
-            not payload.batch_id
-            or await session.get(ProcurementBatch, payload.batch_id) is None
-        ):
-            raise HTTPException(422)
-        if payload.purchase_type == "moq":
-            campaign = await session.get(MoqCampaign, payload.moq_campaign_id)
-            if campaign is None or campaign.batch_id != payload.batch_id:
-                raise HTTPException(422)
-        elif payload.moq_campaign_id:
-            raise HTTPException(422)
-    offer = await mutate(
-        session,
-        PurchaseOffer,
-        {
-            **payload.model_dump(),
-            "created_by": user.id,
-            "selling_price": Decimal(0),
-            "pricing_mode": "fixed",
-            "price_updated_at": datetime.now(UTC),
-        },
-        user_id=user.id,
-        action="offers.create",
-        request_id=request.state.request_id,
+    bulk = isinstance(payload, list)
+    rows = payload if bulk else [payload]
+    if not rows:
+        raise HTTPException(422)
+    for row in rows:
+        if (row.purchase_type == "in_stock") != (row.batch_id is None):
+            raise HTTPException(422, "Select an eligible procurement batch.")
+        if (row.purchase_type == "moq") != (row.moq_campaign_id is not None):
+            raise HTTPException(422, "Select an eligible campaign for this batch.")
+    created = await create_offers(
+        session, [row.model_dump() for row in rows], user.id, request.state.request_id
     )
-    return output(offer, user.role.name == "owner")
+    result = [output(offer, user.role.name == "owner") for offer in created]
+    return result if bulk else result[0]
 
 
 @router.patch("/admin/offers/{identifier}")
@@ -194,7 +232,7 @@ async def edit_offer(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("offers.update")),
 ):
-    offer = await get_required(session, PurchaseOffer, identifier)
+    offer = await get_offer(session, identifier, lock=True)
     if offer.is_active:
         raise HTTPException(409)
     return output(
@@ -221,10 +259,7 @@ async def change_offer_status(
     required = "offers.activate" if payload.is_active else "offers.deactivate"
     if not any(permission.code == required for permission in user.role.permissions):
         raise HTTPException(403)
-    try:
-        return output(
-            await set_offer_status(session, identifier, payload.is_active, user.id),
-            user.role.name == "owner",
-        )
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
+    return output(
+        await set_offer_status(session, identifier, payload.is_active, user.id),
+        user.role.name == "owner",
+    )

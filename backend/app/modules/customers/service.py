@@ -33,8 +33,6 @@ async def find_or_create_guest(
             customer.whatsapp_consent_at = datetime.now(UTC)
         session.add(customer)
         await session.flush()
-    elif contact.whatsapp_consent and customer.whatsapp_consent_at is None:
-        customer.whatsapp_consent_at = datetime.now(UTC)
     return customer
 
 
@@ -54,11 +52,17 @@ async def update_customer(
     )
     for field, value in values.items():
         if field == "whatsapp_consent":
-            customer.whatsapp_consent_at = datetime.now(UTC) if value else None
+            customer.whatsapp_changed_at = datetime.now(UTC)
+            customer.whatsapp_consent_at = (
+                customer.whatsapp_changed_at if value else None
+            )
         else:
             setattr(customer, field, value)
     if phone_changed:
         customer.phone_verified_at = None
+        customer.whatsapp_verified_at = None
+        customer.whatsapp_changed_at = datetime.now(UTC)
+        customer.whatsapp_consent_at = None
     await record_audit(
         session,
         actor_type="user",

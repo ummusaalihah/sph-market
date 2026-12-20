@@ -29,4 +29,12 @@ class Customer(TimestampMixin, Base):
     phone_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    whatsapp_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    whatsapp_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    whatsapp_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    whatsapp_consent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )

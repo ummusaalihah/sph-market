@@ -1,30 +1,545 @@
 "use client";
-
+import { Breakdown, paymentPlan, type Choice } from "@/features/storefront/payment-plan";
+import { useStoreConfig } from "@/features/storefront/store-config";
+import { useMemo, useState, useRef, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, CheckCircle2, LockKeyhole, PackageCheck } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ApiError } from "@/lib/api/client";
 import { useCart } from "@/features/storefront/cart-context";
-import { cartQuoteItems, checkoutKey, quoteExpired, selectableGroupKeys, type CreatedOrders, type Quote } from "@/features/storefront/contracts";
-import { publicError, publicRequest, quoteCart, requiresRequote } from "@/features/storefront/api";
-import { MoneyText, offerLabel, StoreContainer, StoreEmpty } from "@/features/storefront/ui";
-import { PaymentAction } from "@/features/storefront/payment-action";
+import { useAvailability } from "@/features/storefront/availability";
+import {
+  cartQuoteItems,
+  checkoutKey,
+  quoteExpired,
+  type CartLine,
+  type CreatedOrders,
+  type QuoteGroup,
+} from "@/features/storefront/contracts";
+import { publicError, quoteCart, requiresRequote } from "@/features/storefront/api";
+import { MoneyText, Photo, StoreContainer, StoreError, offerLabel } from "@/features/storefront/ui";
+import {
+  buyKey,
+  retryKey,
+  wat,
+  pickup,
+  disclosure,
+  kobo,
+  decimal,
+  pay,
+  guest,
+} from "@/features/storefront/journey";
 
-export default function CheckoutPage() {
-  const { lines, ready, removeMany } = useCart();
-  const [quote, setQuote] = useState<Quote | null>(null), [selected, setSelected] = useState<string[]>([]), [loading, setLoading] = useState(false), [submitting, setSubmitting] = useState(false), [error, setError] = useState<string | null>(null), [created, setCreated] = useState<CreatedOrders | null>(null);
-  const [name, setName] = useState(""), [phone, setPhone] = useState(""), [email, setEmail] = useState(""), [consent, setConsent] = useState(false), [note, setNote] = useState("");
-  const request = useRef<{ fingerprint: string; key: string } | null>(null), locked = useRef(false);
-  const quoteMutation = useMutation({ mutationFn: quoteCart });
-  const orderMutation = useMutation({ mutationFn: (body: unknown) => publicRequest<CreatedOrders>("/checkout/orders", { method: "POST", body: JSON.stringify(body) }) });
-  const [, setClock] = useState(0);
-  useEffect(() => { if (!quote) return; const timer = window.setInterval(() => setClock(value => value + 1), 1000); return () => window.clearInterval(timer); }, [quote]);
-  async function getQuote() { if (!lines.length) return; setLoading(true); setError(null); setQuote(null); setSelected([]); request.current = null; try { const fresh = await quoteMutation.mutateAsync(cartQuoteItems(lines)); setQuote(fresh); setSelected(selectableGroupKeys(fresh)); } catch (failure) { setError(publicError(failure)); } finally { setLoading(false); } }
-  async function place(event: React.FormEvent) { event.preventDefault(); if (!quote || quoteExpired(quote.expires_at) || !selected.length || locked.current) return; if (!window.confirm(`Place ${selected.length} separate order${selected.length === 1 ? "" : "s"} with the shown totals and payment terms?`)) return; const payload = { quote_token: quote.quote_token, selected_groups: selected, customer: { full_name: name.trim(), phone_number: phone.trim(), email: email.trim(), whatsapp_consent: consent }, customer_note: note.trim() || null }; request.current = checkoutKey(request.current, payload, () => crypto.randomUUID()); locked.current = true; setSubmitting(true); setError(null); try { const response = await orderMutation.mutateAsync({ ...payload, idempotency_key: request.current.key }); setCreated(response); removeMany(quote.groups.filter(group => selected.includes(group.key)).flatMap(group => group.items.map(item => item.offer_id))); } catch (failure) { const message = publicError(failure); setError(message); if (requiresRequote(failure)) { setQuote(null); setSelected([]); request.current = null; setError(`${message} Request a new quote and review the changed terms before placing an order.`); } } finally { locked.current = false; setSubmitting(false); } }
-  if (created) return <StoreContainer className="max-w-5xl py-12 sm:py-16"><div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#dcf1e3] text-[#197044]"><CheckCircle2 size={28}/></div><p className="mt-6 text-xs font-bold uppercase tracking-[.2em] text-[#bb7744]">Order placed</p><h1 className="mt-2 text-3xl font-black tracking-tight text-[#113e39] sm:text-4xl">Your orders are ready for payment.</h1><p className="mt-3 max-w-2xl text-sm leading-6 text-[#62706d]">Save each reference. Each order has its own payment checkout. Payment is confirmed only after backend verification.</p><div className="mt-8 grid gap-5 lg:grid-cols-2">{created.orders.map(order => <section key={order.id} className="rounded-[22px] border border-[#dce6da] bg-white p-6 shadow-sm"><div className="flex items-start justify-between gap-3"><h2 className="text-xl font-bold">{offerLabel(order.purchase_type)} order</h2><span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">Awaiting payment</span></div><p className="mt-4 break-all rounded-lg bg-[#f4f7f1] p-3 text-sm">Reference <strong>{order.reference}</strong></p><div className="mt-4 grid grid-cols-2 gap-3 border-b border-[#e1e9df] pb-4 text-sm"><p>Total<br/><strong><MoneyText value={order.total_amount}/></strong></p><p>Minimum initial<br/><strong><MoneyText value={order.required_initial_payment}/></strong></p></div><p className="mt-3 text-xs text-[#62706d]">Pending until a qualifying payment is verified. Quote expires {new Date(order.quote_expires_at).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })}.</p><div className="mt-5"><PaymentAction reference={order.reference} phone={phone} initial={order.required_initial_payment} full={order.total_amount}/></div></section>)}</div><Link href="/orders/track" className="mt-7 inline-flex items-center gap-2 font-bold text-[#126b60]">Track an order later <ArrowRight size={16}/></Link></StoreContainer>;
-  return <StoreContainer className="py-10 sm:py-14"><Link href="/cart" className="inline-flex items-center gap-2 text-sm font-bold text-[#126b60]"><ArrowLeft size={16}/> Back to cart</Link><div className="mt-5 flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[.2em] text-[#bb7744]">Almost there</p><h1 className="mt-2 text-4xl font-black tracking-tight text-[#113e39] sm:text-5xl">Checkout</h1><p className="mt-3 max-w-xl text-sm leading-6 text-[#62706d]">Guest checkout for pickup. Confirm current terms, choose your order groups and enter your details.</p></div><div className="flex items-center gap-2 rounded-full border border-[#c7dac9] bg-[#eaf3eb] px-4 py-2 text-xs font-bold text-[#315f4b]"><LockKeyhole size={16}/> Private checkout</div></div>
-    {!ready ? <p role="status" className="mt-8">Loading cart…</p> : !lines.length ? <div className="mt-9"><StoreEmpty title="Nothing to check out" text="Add an available offer before requesting a quote." href="/shop"/></div> : <div className="mt-9 grid gap-8 lg:grid-cols-[minmax(0,1fr)_390px]"><div className="space-y-5"><section className="rounded-[22px] border border-[#dce6da] bg-white p-6 shadow-sm"><div className="flex items-start gap-4"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#113e39] text-sm font-bold text-white">1</span><div className="min-w-0"><h2 className="text-xl font-bold">Confirm current terms</h2><p className="mt-2 text-sm leading-6 text-[#62706d]">{lines.length} cart line{lines.length === 1 ? "" : "s"}. Stock, preorder and MOQ items may become separate orders.</p><Button className="mt-4" disabled={loading} onClick={() => void getQuote()}>{loading ? "Checking…" : quote ? "Refresh quote" : "Get checkout quote"}</Button>{quote && <p className="mt-3 text-xs text-[#62706d]">Quote expires {new Date(quote.expires_at).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })}</p>}</div></div></section>{quote && <section className="space-y-3"><div className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#113e39] text-sm font-bold text-white">2</span><h2 className="text-xl font-bold">Choose your order groups</h2></div>{quote.groups.map(group => <label key={group.key} className={`block cursor-pointer rounded-[22px] border bg-white p-6 shadow-sm transition ${selected.includes(group.key) ? "border-[#168071] ring-1 ring-[#168071]/30" : "border-[#dce6da] hover:border-[#a6cbb6]"}`}><div className="flex items-start gap-4"><input type="checkbox" className="mt-1 h-5 w-5" checked={selected.includes(group.key)} onChange={event => setSelected(current => event.target.checked ? [...current, group.key] : current.filter(key => key !== group.key))}/><div className="min-w-0 flex-1"><div className="flex flex-wrap items-start justify-between gap-2"><h3 className="text-base font-bold">{offerLabel(group.purchase_type)} · {group.items.length} item{group.items.length === 1 ? "" : "s"}</h3><strong className="text-lg text-[#113e39]"><MoneyText value={group.total_amount}/></strong></div><p className="mt-1 text-xs leading-5 text-[#62706d]">{group.purchase_type === "in_stock" ? "Full payment required" : `${group.deposit_percentage}% minimum initial payment`}{group.shipping_method ? ` · ${group.shipping_method} freight` : ""}{group.estimated_arrival_at ? ` · expected ${new Date(group.estimated_arrival_at).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos" })}` : ""}</p><ul className="mt-4 space-y-2 border-t border-[#e4e9df] pt-4 text-sm">{group.items.map(item => <li key={item.offer_id} className="flex flex-wrap justify-between gap-2"><span>{item.product_name} · {item.variant_name} × {item.quantity}</span><span className="text-[#62706d]"><MoneyText value={item.unit_price}/> + <MoneyText value={item.unit_shipping_fee}/> shipping each</span></li>)}</ul><div className="mt-4 flex flex-wrap justify-between gap-2 rounded-lg bg-[#f4f7f1] p-3 text-sm"><span>Items <MoneyText value={group.subtotal}/> · shipping <MoneyText value={group.shipping_total}/></span><strong>Pay at least <MoneyText value={group.required_initial_payment}/></strong></div></div></div></label>)}</section>}</div>
-      <aside className="h-fit rounded-[22px] border border-[#dce6da] bg-white p-6 shadow-sm lg:sticky lg:top-36"><div className="flex items-start gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#113e39] text-sm font-bold text-white">3</span><div><h2 className="text-xl font-bold">Your details</h2><p className="mt-1 text-xs leading-5 text-[#62706d]">Used for your order and private tracking. No account needed.</p></div></div><form onSubmit={event => void place(event)} className="mt-5 space-y-4"><label className="block text-sm font-semibold">Full name<Input className="mt-1.5" required minLength={2} maxLength={150} value={name} onChange={event => setName(event.target.value)} autoComplete="name"/></label><label className="block text-sm font-semibold">Phone number<Input className="mt-1.5" required minLength={8} maxLength={32} value={phone} onChange={event => setPhone(event.target.value)} type="tel" autoComplete="tel" placeholder="080… or +234…"/></label><label className="block text-sm font-semibold">Email<Input className="mt-1.5" required type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email"/></label><label className="block text-sm font-semibold">Order note <span className="font-normal text-[#62706d]">(optional)</span><Input className="mt-1.5" maxLength={2000} value={note} onChange={event => setNote(event.target.value)}/></label><label className="flex items-start gap-3 rounded-lg bg-[#f4f7f1] p-3 text-xs leading-5"><input type="checkbox" className="mt-1" checked={consent} onChange={event => setConsent(event.target.checked)}/><span>I agree to WhatsApp order updates. This is optional.</span></label><p className="flex items-start gap-2 text-xs leading-5 text-[#62706d]"><PackageCheck size={16} className="shrink-0"/> Pickup is the MVP checkout method. Each selected group is a separate order and payment.</p><Button type="submit" className="w-full" disabled={!quote || quoteExpired(quote.expires_at) || !selected.length || submitting}>{submitting ? "Placing…" : "Place selected orders"} {!submitting && <ArrowRight size={16}/>}</Button>{quote && quoteExpired(quote.expires_at) && <p className="text-xs text-amber-700">This quote expired. Request a new quote to continue.</p>}{error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}</form></aside></div>}</StoreContainer>;
+export default function Checkout() {
+  const policies = useStoreConfig(),
+    docs = policies.data?.documents;
+  const cart = useCart(),
+    router = useRouter();
+  const [buy, setBuy] = useState<CartLine | null>(null),
+    [ready, start] = useState(false),
+    [error, fail] = useState(""),
+    [created, placed] = useState(false),
+    [busy, lock] = useState(false);
+  const [combined, combine] = useState<Choice>({});
+  const [selected, select] = useState<Record<string, boolean>>({}),
+    [choices, choose] = useState<Record<string, string>>({}),
+    [changed, warn] = useState(false),
+    [wait, setWait] = useState(0);
+  const previous = useRef(""),
+    attempt = useRef<{ key: string; fingerprint: string } | null>(null),
+    locked = useRef(false);
+  const remove = useRef(cart.removeMany);
+  useEffect(() => {
+    let stopped = false;
+    async function restore() {
+      const direct = new URLSearchParams(location.search).has("buy");
+      const key = sessionStorage.getItem(retryKey);
+      if (key) {
+        const recovery = await guest<{ created: boolean; offers: string[] }>("recover", { key });
+        if (stopped) return;
+        sessionStorage.removeItem(retryKey);
+        if (recovery.created) {
+          if (sessionStorage.getItem(retryKey + "-mode") === "buy") sessionStorage.removeItem(buyKey);
+          else remove.current(recovery.offers);
+          placed(true);
+          router.replace("/my-orders");
+          return;
+        }
+      }
+      if (direct) {
+        const line = JSON.parse(sessionStorage.getItem(buyKey) ?? "null");
+        if (!line) {
+          router.replace("/my-orders");
+          return;
+        }
+        setBuy(line);
+      }
+      start(true);
+    }
+    if (cart.ready)
+      void restore().catch(() =>
+        fail("We couldn’t check your last order. Check My Orders or track it before placing another."),
+      );
+    return () => {
+      stopped = true;
+    };
+  }, [cart.ready, router]);
+  const lines = useMemo(() => (buy ? [buy] : cart.lines), [buy, cart.lines]);
+  const { checking, eligible, blocked, offers } = useAvailability(lines);
+  const items = cartQuoteItems(eligible);
+  const quote = useQuery({
+    queryKey: ["checkout", items],
+    enabled: ready && !checking && !!items.length && !created && !busy,
+    queryFn: () => quoteCart(items),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const { data, refetch } = quote;
+  useEffect(() => {
+    if (!data || created || busy || quote.isError || quote.isFetching) return;
+    const current = JSON.stringify(data.groups);
+    if (
+      (previous.current && current !== previous.current) ||
+      (!previous.current &&
+        data.groups.some((g) =>
+          g.items.some((i) => {
+            const prior = lines.find((line) => line.offerId === i.offer_id);
+            return (
+              prior &&
+              (kobo(i.unit_price) !== kobo(prior.unitPrice) ||
+                kobo(i.unit_shipping_fee) !== kobo(prior.unitShippingFee))
+            );
+          }),
+        ))
+    ) {
+      warn(true);
+      choose({});
+      combine({});
+    }
+    previous.current = current;
+    const timer = setTimeout(
+      () => void refetch(),
+      Math.max(
+        1000,
+        Math.min(
+          Date.parse(data.expires_at),
+          ...data.groups.flatMap((g) => (g.closes_at ? [Date.parse(g.closes_at)] : [])),
+        ) -
+          Date.now() +
+          250,
+      ),
+    );
+    return () => clearTimeout(timer);
+  }, [data, created, busy, refetch, quote.isError, quote.isFetching, lines]);
+  useEffect(() => {
+    if (!quote.error) setWait(0);
+    if (quote.error instanceof ApiError && quote.error.status === 429) setWait(quote.error.retryAfter ?? 60);
+  }, [quote.error, quote.errorUpdatedAt]);
+  useEffect(() => {
+    if (wait) {
+      const t = setTimeout(() => setWait(wait - 1), 1000);
+      return () => clearTimeout(t);
+    }
+  }, [wait]);
+  const groups = data?.groups ?? [],
+    chosen = groups.filter((g) => groups.length === 1 || selected[g.key] !== false);
+  const parts = chosen.map((g, i) => ({
+    key: g.key,
+    name:
+      i +
+      1 +
+      ". " +
+      offerLabel(g.purchase_type) +
+      (g.batch_name ? " · " + g.batch_name : "") +
+      " · " +
+      g.items.map((it) => it.product_name + " " + it.variant_name + " × " + it.quantity).join(", "),
+    minimum: kobo(g.required_initial_payment),
+    maximum: kobo(g.total_amount),
+  }));
+  const plan = paymentPlan(parts, combined);
+  const amount = (g: QuoteGroup) =>
+    chosen.length > 1 ? plan.shares[g.key] : (choices[g.key] ?? g.required_initial_payment);
+  const now = chosen.reduce((sum, g) => sum + kobo(amount(g)), 0);
+  const valid =
+    chosen.length > 0 &&
+    (chosen.length === 1 || plan.valid) &&
+    chosen.every(
+      (g) => kobo(amount(g)) >= kobo(g.required_initial_payment) && kobo(amount(g)) <= kobo(g.total_amount),
+    );
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (locked.current || !data || !valid || quote.isFetching || quote.isError) return;
+    if (quoteExpired(data.expires_at) || chosen.some((g) => g.closes_at && quoteExpired(g.closes_at))) {
+      warn(true);
+      void refetch();
+      return;
+    }
+    const form = new FormData(e.currentTarget);
+    if (!form.has("agreement") || !docs || !policies.data?.checkout_enabled || policies.isError) {
+      fail("Please review the current terms and refunds before ordering.");
+      return;
+    }
+    const phone = String(form.get("phone"))
+      .replace(/[\s().-]/g, "")
+      .replace(/^0/, "+234")
+      .replace(/^234/, "+234");
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+      fail("Enter a valid phone number with country code or a Nigerian mobile number.");
+      return;
+    }
+    const payload = {
+      customer: {
+        full_name: String(form.get("name")).trim(),
+        email: String(form.get("email")).trim(),
+        phone_number: phone,
+      },
+      acceptance: { agreed: true, terms: docs.terms.version, refunds: docs.refunds.version },
+      customer_note: form.get("note") || null,
+      quote_token: data.quote_token,
+      selected_groups: chosen.map((g) => g.key),
+    };
+    locked.current = true;
+    lock(true);
+    fail("");
+    let done = false;
+    try {
+      const prior = sessionStorage.getItem(retryKey);
+      if (prior) {
+        const result = await guest<{ created: boolean; offers: string[] }>("recover", { key: prior });
+        if (result.created) {
+          if (!buy) cart.removeMany(result.offers);
+          else sessionStorage.removeItem(buyKey);
+          sessionStorage.removeItem(retryKey);
+          placed(true);
+          router.replace("/my-orders");
+          return;
+        }
+      }
+      await guest("session");
+      attempt.current = checkoutKey(attempt.current, payload, () => crypto.randomUUID());
+      const key = attempt.current.key;
+      sessionStorage.setItem(retryKey, key);
+      sessionStorage.setItem(retryKey + "-mode", buy ? "buy" : "cart");
+      const result = await guest<CreatedOrders>("checkout", { ...payload, idempotency_key: key });
+      done = true;
+      placed(true);
+      if (buy) sessionStorage.removeItem(buyKey);
+      else cart.removeMany(chosen.flatMap((g) => g.items.map((i) => i.offer_id)));
+      sessionStorage.removeItem(retryKey);
+      if (result.orders.length === 1)
+        await pay({ order_reference: result.orders[0].reference }, decimal(now), crypto.randomUUID());
+      else {
+        const allocations = result.orders.map((o) => {
+          if (!o.group_key || !plan.shares[o.group_key]) throw new Error("Unable to match order");
+          return { order_reference: o.reference, amount: plan.shares[o.group_key] };
+        });
+        await pay(
+          { order_reference: allocations[0].order_reference },
+          decimal(now),
+          crypto.randomUUID(),
+          allocations,
+        );
+      }
+    } catch (err) {
+      if (done) {
+        fail("Your order was placed. Check My Orders to resume payment.");
+        return;
+      }
+      if (err instanceof ApiError && err.status < 500) sessionStorage.removeItem(retryKey);
+      if (requiresRequote(err)) {
+        void policies.refetch();
+        warn(true);
+        void refetch();
+      }
+      fail(publicError(err));
+    } finally {
+      lock(false);
+      locked.current = false;
+    }
+  }
+  if (created || (!ready && error) || (ready && !lines.length))
+    return (
+      <StoreContainer className="space-y-4 py-10">
+        <h1 className="text-3xl font-bold">
+          {created ? "Order placed" : error ? "Check your order" : "No items to check out"}
+        </h1>
+        <p role="status">{error || (created ? "Payment still needs confirmation." : "")}</p>
+        <Button asChild>
+          <Link href="/my-orders">My Orders</Link>
+        </Button>{" "}
+        <Link href="/shop">Continue shopping</Link>
+      </StoreContainer>
+    );
+  return (
+    <StoreContainer className="py-7">
+      <h1 className="mb-6 text-3xl font-black">Checkout</h1>
+      <form onSubmit={submit} className="grid items-start gap-6 lg:grid-cols-[1fr_1.15fr]">
+        <fieldset disabled={busy} className="min-w-0 space-y-4">
+          <legend className="text-xl font-bold">Your details</legend>
+          <label className="block">
+            Full name
+            <Input
+              name="name"
+              autoComplete="name"
+              required
+              minLength={2}
+              maxLength={150}
+              pattern=".*\S.*\S.*"
+            />
+          </label>
+          <label className="block">
+            Phone number
+            <Input
+              name="phone"
+              type="tel"
+              autoComplete="tel"
+              placeholder="0801 234 5678"
+              required
+              minLength={8}
+              maxLength={32}
+            />
+          </label>
+          <label className="block">
+            Email
+            <Input
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              maxLength={254}
+              pattern=".+@.+\..+"
+            />
+          </label>
+          <label className="block">
+            Order note (optional)
+            <textarea
+              name="note"
+              maxLength={2000}
+              className="mt-1 block w-full rounded-lg border border-stone-300 bg-white p-3"
+            />
+          </label>
+          <p className="text-sm">
+            WhatsApp updates are automatic for subscribed numbers. Send STOP to opt out.{" "}
+            <Link className="underline" href="/privacy" target="_blank">
+              Privacy Policy
+            </Link>
+          </p>
+          <p className="text-sm">
+            Orders stay available to this browser for up to 24 hours. On a shared device, use Forget in My
+            Orders when finished.
+          </p>
+        </fieldset>
+        <section className="min-w-0 space-y-4 rounded-xl border border-stone-200 bg-white p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-black">Order summary</h2>
+            <span className="rounded-full bg-[var(--mint)] px-3 py-1 text-sm font-semibold">Pickup only</span>
+          </div>
+          {pickup && <p className="text-sm">{pickup}</p>}
+          {!!blocked.size && (
+            <Link className="block text-red-800 underline" href="/cart">
+              Some items are unavailable and have been excluded. Review cart.
+            </Link>
+          )}
+          {(!ready || checking || quote.isFetching) && <p role="status">Confirming stock and prices…</p>}
+          {quote.isError && (
+            <StoreError
+              message={wait ? "Please retry in " + wait + " seconds." : publicError(quote.error)}
+              retry={wait ? undefined : () => void refetch()}
+            />
+          )}
+          {changed && (
+            <p role="alert" className="bg-amber-100 p-3">
+              Your terms have been refreshed. Check prices, quantities, payment choices and dates again before
+              confirming.
+            </p>
+          )}
+          {groups.length > 1 && (
+            <p>
+              Select the orders to pay for together. Stock must be paid in full. Each preorder or group buy
+              needs at least its deposit.
+            </p>
+          )}
+          {groups.map((g) => (
+            <div key={g.key} className="space-y-3 border-t border-stone-200 pt-4 text-sm">
+              <label className="font-bold">
+                {groups.length > 1 && (
+                  <input
+                    type="checkbox"
+                    disabled={busy}
+                    checked={chosen.includes(g)}
+                    onChange={(e) => {
+                      combine({});
+                      select({ ...selected, [g.key]: e.target.checked });
+                    }}
+                  />
+                )}{" "}
+                {offerLabel(g.purchase_type)} {g.batch_name} {g.shipping_method}
+              </label>
+              {g.items.map((i) => (
+                <div className="flex items-center gap-3" key={i.offer_id}>
+                  <Photo
+                    src={lines.find((l) => l.offerId === i.offer_id)?.imageUrl}
+                    alt={i.product_name}
+                    className="size-14 shrink-0 rounded"
+                  />
+                  <span>
+                    {i.product_name} · {i.variant_name} × {i.quantity}
+                  </span>
+                  <span className="ml-auto shrink-0 font-semibold">
+                    <MoneyText value={i.unit_price} /> each
+                  </span>
+                </div>
+              ))}
+              {g.purchase_type === "moq" &&
+                g.items.slice(0, 1).map((item) => {
+                  const offer = offers?.get(item.offer_id);
+                  return (
+                    <p key={item.offer_id}>
+                      {offer?.moq_qualification_mode === "pooled"
+                        ? "Eligible orders combine toward the target."
+                        : "One eligible order must reach the target. Smaller orders participate once qualified."}{" "}
+                      Target {offer?.moq_min_quantity} units.
+                    </p>
+                  );
+                })}
+              {g.closes_at && <p>Order by {wat(g.closes_at)}</p>}
+              {g.estimated_arrival_at && <p>Estimated arrival {wat(g.estimated_arrival_at)}</p>}
+              <dl className="space-y-2 rounded-lg bg-stone-50 p-3 tabular-nums">
+                {(
+                  [
+                    ["Subtotal", g.subtotal],
+                    ["International shipping", g.shipping_total],
+                    ["Order total", g.total_amount],
+                  ] as const
+                ).map(([name, n], i) => (
+                  <div
+                    key={name}
+                    className={
+                      "flex justify-between gap-2 " + (i === 2 ? "border-t pt-2 text-base font-bold" : "")
+                    }
+                  >
+                    <dt>{name}</dt>
+                    <dd>
+                      <MoneyText value={n} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {chosen.length > 1 || !chosen.includes(g) ? null : g.total_amount !==
+                g.required_initial_payment ? (
+                <>
+                  <fieldset disabled={!chosen.includes(g) || busy} className="grid grid-cols-2 gap-2">
+                    <legend className="mb-2 font-semibold">Choose how much to pay</legend>
+                    {[g.required_initial_payment, g.total_amount].map((v, i) => (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        key={v}
+                        aria-pressed={kobo(amount(g)) === kobo(v)}
+                        className="h-auto flex-wrap whitespace-normal py-3 aria-pressed:border-teal-800 aria-pressed:bg-teal-50"
+                        onClick={() => choose({ ...choices, [g.key]: v })}
+                      >
+                        {i ? "Full" : "Deposit"} <MoneyText value={v} />
+                      </Button>
+                    ))}
+                    <label className="col-span-2 grid items-center gap-2 sm:grid-cols-2">
+                      Pay now (₦)
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min={g.required_initial_payment}
+                        max={g.total_amount}
+                        required
+                        value={amount(g)}
+                        onChange={(e) => choose({ ...choices, [g.key]: e.target.value })}
+                      />
+                    </label>
+                  </fieldset>
+                  {valid && chosen.includes(g) && (
+                    <p className="flex justify-between gap-2 font-medium">
+                      Due later <MoneyText value={decimal(kobo(g.total_amount) - kobo(amount(g)))} />
+                    </p>
+                  )}
+                </>
+              ) : (
+                <strong>
+                  Due now <MoneyText value={g.total_amount} />
+                </strong>
+              )}
+            </div>
+          ))}
+          {chosen.length > 1 && (
+            <Breakdown parts={parts} choice={combined} change={combine} disabled={busy} />
+          )}
+          {!chosen.length && <p role="alert">Select at least one order.</p>}
+          {data && (
+            <p className="text-sm">
+              Pay by {wat(data.expires_at)} or the order deadline above, whichever comes first.
+            </p>
+          )}
+          <p className="text-sm text-stone-700">{disclosure}</p>
+          {policies.isError ? (
+            <StoreError message="Unable to load policies." retry={() => void policies.refetch()} />
+          ) : policies.data && !policies.data.checkout_enabled ? (
+            <p role="alert">Ordering is paused until the policies are published.</p>
+          ) : docs && !docs.terms.published ? (
+            <p className="text-xs text-stone-600">The policies below are in draft.</p>
+          ) : null}
+          <label
+            className="block"
+            key={JSON.stringify([
+              docs?.terms.version,
+              docs?.refunds.version,
+              data?.quote_token,
+              chosen.map((g) => [g.key, amount(g)]),
+            ])}
+          >
+            <input required name="agreement" type="checkbox" /> I agree to the{" "}
+            <Link target="_blank" className="underline" href="/terms">
+              Terms and Conditions
+            </Link>{" "}
+            and{" "}
+            <Link target="_blank" className="underline" href="/refunds">
+              Refund Policy
+            </Link>
+          </label>
+          {error && (
+            <p role="alert" className="text-red-800">
+              {error}
+            </p>
+          )}
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={
+              !policies.data?.checkout_enabled ||
+              policies.isError ||
+              !ready ||
+              checking ||
+              busy ||
+              !valid ||
+              quote.isFetching ||
+              quote.isError
+            }
+          >
+            {busy
+              ? "Placing order…"
+              : chosen.length > 1
+                ? "Pay for " + chosen.length + " orders together"
+                : changed
+                  ? "Confirm changes and proceed to payment"
+                  : "Proceed to payment"}
+          </Button>
+          <Link className="block text-center underline" href="/cart">
+            Review cart
+          </Link>
+        </section>
+      </form>
+    </StoreContainer>
+  );
 }

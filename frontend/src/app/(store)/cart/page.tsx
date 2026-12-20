@@ -1,29 +1,92 @@
 "use client";
-
 import Link from "next/link";
-import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { ArrowRight, ShoppingBag, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { useCart } from "@/features/storefront/cart-context";
-import { cartQuoteItems, estimatedCartTotal, estimatedLineTotal, type Quote } from "@/features/storefront/contracts";
-import { publicError, quoteCart } from "@/features/storefront/api";
-import { MoneyText, offerLabel, ProductPhoto, StoreContainer, StoreEmpty } from "@/features/storefront/ui";
-
-export default function CartPage() {
+import { useAvailability } from "@/features/storefront/availability";
+import { estimatedLineTotal, estimatedCartTotal } from "@/features/storefront/contracts";
+import { StoreContainer, Photo, MoneyText, StoreEmpty, offerLabel } from "@/features/storefront/ui";
+import { Button } from "@/components/ui/button";
+export default function Cart() {
   const { lines, ready, update, remove } = useCart();
-  const [quote, setQuote] = useState<Quote | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const quoteMutation = useMutation({ mutationFn: quoteCart });
-  async function check() {
-    setQuote(null); setError(null); setLoading(true);
-    try { setQuote(await quoteMutation.mutateAsync(cartQuoteItems(lines))); }
-    catch (failure) { setError(publicError(failure)); }
-    finally { setLoading(false); }
-  }
-  return <StoreContainer className="py-10 sm:py-14"><div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[.2em] text-[#bb7744]">Your selection</p><h1 className="mt-2 text-4xl font-black tracking-tight text-[#113e39] sm:text-5xl">Your cart</h1><p className="mt-3 max-w-xl text-sm leading-6 text-[#62706d]">Review your picks, then continue to a fresh checkout quote for confirmed prices and availability.</p></div><Link href="/shop" className="inline-flex items-center gap-2 text-sm font-bold text-[#126b60]">Keep shopping <ArrowRight size={16}/></Link></div>
-    {!ready ? <p role="status" className="mt-8">Loading cart…</p> : !lines.length ? <div className="mt-9"><StoreEmpty title="Your cart is waiting" text="Find something you love and add it here." href="/shop" action="Explore products"/></div> : <div className="mt-9 grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]"><div className="space-y-4"><div className="flex items-center gap-2 border-b border-[#dbe5d9] pb-4"><ShoppingBag size={19} className="text-[#126b60]"/><h2 className="text-lg font-bold">{lines.length} {lines.length === 1 ? "item" : "items"} in your cart</h2></div>{lines.map(line => <article key={line.offerId} className="grid grid-cols-[88px_minmax(0,1fr)] gap-4 rounded-[20px] border border-[#dce6da] bg-white p-4 shadow-sm sm:grid-cols-[116px_minmax(0,1fr)_auto] sm:p-5"><Link href={`/shop/${line.productSlug}`} aria-label={`View ${line.productName}`}><ProductPhoto images={line.imageUrl ? [{ id: line.offerId, variant_id: null, image_url: line.imageUrl, alt_text: line.productName, sort_order: 0 }] : []} name={line.productName} className="aspect-square rounded-xl"/></Link><div className="min-w-0"><span className="inline-block rounded-full bg-[#e7f1e9] px-2.5 py-1 text-[11px] font-bold text-[#246b41]">{offerLabel(line.purchaseType)}</span><Link href={`/shop/${line.productSlug}`} className="mt-2 block text-base font-bold leading-snug hover:text-[#126b60] sm:text-lg">{line.productName}</Link><p className="mt-1 text-sm text-[#62706d]">{line.variantName}</p><p className="mt-2 text-xs text-[#62706d]">Unit <MoneyText value={line.unitPrice} />{line.unitShippingFee !== "0.00" && <> + shipping <MoneyText value={line.unitShippingFee}/></>}</p><div className="mt-4 flex flex-wrap items-center gap-4"><label className="text-xs font-semibold text-[#425f52]">Quantity<Input className="mt-1 w-24" type="number" min="1" max="10000" value={line.quantity} onChange={event => { update(line.offerId, Number(event.target.value)); setQuote(null); }}/></label><button type="button" className="inline-flex items-center gap-1.5 self-end pb-2 text-xs font-semibold text-rose-700 hover:underline" onClick={() => { remove(line.offerId); setQuote(null); }}><Trash2 size={14}/> Remove</button></div></div><p className="col-span-2 text-right text-lg font-bold text-[#173e38] sm:col-span-1"><MoneyText value={estimatedLineTotal(line)}/></p></article>)}</div>
-      <aside className="h-fit space-y-5 rounded-[22px] border border-[#dce6da] bg-white p-6 shadow-sm lg:sticky lg:top-36"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-[#bb7744]">Order summary</p><h2 className="mt-1 text-2xl font-black">Ready for checkout?</h2></div><div className="flex justify-between gap-3 border-t border-[#e4e9df] pt-4 text-sm"><span>Estimated cart total</span><strong className="text-lg"><MoneyText value={estimatedCartTotal(lines)}/></strong></div><p className="text-xs leading-5 text-[#62706d]">This estimate uses the prices shown when items were added. Checkout confirms current prices, availability and separate purchase groups.</p><Link href="/checkout" className="flex w-full items-center justify-center gap-2 rounded-full bg-[#113e39] px-4 py-3.5 text-center text-sm font-bold text-white hover:bg-[#176b60]">Continue to checkout <ArrowRight size={17}/></Link><Button className="w-full" variant="outline" disabled={loading} onClick={() => void check()}>{loading ? "Checking…" : "Check current terms"}</Button>{error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}{quote && <div className="space-y-3 border-t border-[#e4e9df] pt-4"><p className="text-xs font-bold text-[#31574a]">Current quote · expires {new Date(quote.expires_at).toLocaleTimeString("en-NG", { timeZone: "Africa/Lagos" })}</p>{quote.groups.map(group => <div key={group.key} className="rounded-lg bg-[#f4f7f1] p-3 text-sm"><strong>{offerLabel(group.purchase_type)}</strong><p className="mt-1 text-xs">Total <MoneyText value={group.total_amount} /> · pay at least <MoneyText value={group.required_initial_payment} /></p></div>)}</div>}</aside></div>}</StoreContainer>;
+  const { eligible, blocked } = useAvailability(lines);
+  return (
+    <StoreContainer className="py-8">
+      <h1 className="mb-6 text-3xl font-black">Your cart</h1>
+      {!ready ? (
+        <p role="status">Loading cart…</p>
+      ) : !lines.length ? (
+        <StoreEmpty
+          title="Your cart is waiting"
+          text="Find something you love."
+          href="/shop"
+          action="Explore products"
+        />
+      ) : (
+        <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
+          <div className="space-y-3">
+            {lines.map((l) => (
+              <article key={l.offerId} className="flex gap-4 rounded-xl border border-stone-200 bg-white p-4">
+                <Photo
+                  src={l.imageUrl}
+                  alt={l.productName}
+                  className="size-20 shrink-0 rounded-lg sm:size-32"
+                />
+                <div className="flex-1 space-y-2">
+                  <Link
+                    className="font-bold underline"
+                    href={"/shop/" + l.productSlug + "?offer=" + l.offerId}
+                  >
+                    {l.productName} · {l.variantName}
+                  </Link>
+                  <p className="text-sm">
+                    {offerLabel(l.purchaseType)} · <MoneyText value={l.unitPrice} /> each{" "}
+                    {Number(l.unitShippingFee) > 0 && (
+                      <>
+                        + <MoneyText value={l.unitShippingFee} /> shipping each
+                      </>
+                    )}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label>
+                      Qty{" "}
+                      <input
+                        type="number"
+                        className="w-20 rounded border p-2"
+                        min={1}
+                        max={10000}
+                        value={l.quantity}
+                        onChange={(e) => update(l.offerId, Number(e.target.value))}
+                      />
+                    </label>
+                    <button className="text-sm underline" onClick={() => remove(l.offerId)}>
+                      Remove
+                    </button>
+                    <strong className="ml-auto">
+                      <MoneyText value={estimatedLineTotal(l)} />
+                    </strong>
+                  </div>
+                  {blocked.has(l.offerId) && (
+                    <p role="alert" className="text-red-800">
+                      {blocked.get(l.offerId)}
+                    </p>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+          <aside className="h-fit space-y-4 rounded-xl bg-[var(--mint)] p-5">
+            <h2 className="text-xl font-bold">
+              Estimated total · <MoneyText value={estimatedCartTotal(eligible)} />
+            </h2>
+            <p>Pickup only. We’ll confirm current prices and availability at checkout.</p>
+            {blocked.size > 0 && <p>Unavailable items stay in your cart.</p>}
+            {!!eligible.length && (
+              <Button className="w-full" asChild>
+                <Link href="/checkout">Continue to checkout →</Link>
+              </Button>
+            )}
+          </aside>
+        </div>
+      )}
+    </StoreContainer>
+  );
 }

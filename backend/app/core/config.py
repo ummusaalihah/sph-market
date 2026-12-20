@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     refresh_cookie_secure: bool | None = None
     quote_rate_limit_per_minute: int = Field(default=30, gt=0)
     tracking_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
+    fx_provider: Literal["exchangerate_api", "disabled"] = "exchangerate_api"
     payment_provider: Literal["mock", "paystack"] = "mock"
     paystack_secret_key: str = ""
     paystack_callback_url: str = "http://127.0.0.1:3000/payment/return"
@@ -49,6 +50,16 @@ class Settings(BaseSettings):
     whatsapp_app_secret: str = ""
     whatsapp_verify_token: str = ""
     whatsapp_api_version: str = "v27.0"
+    storefront_palette: Literal["market", "indigo"] = "market"
+    storefront_origin: str = ""
+    policy_effective_date: str = ""
+    review_checkout_terms: bool = False
+    whatsapp_document_templates: list[
+        Literal["payment_confirmed", "balance_payment_confirmed"]
+    ] = []
+    whatsapp_amount_templates: list[
+        Literal["payment_confirmed", "balance_payment_confirmed"]
+    ] = []
     whatsapp_templates: dict[str, str] = {}
 
 

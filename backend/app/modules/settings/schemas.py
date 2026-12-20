@@ -5,6 +5,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class SettingsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    whatsapp_number: str | None = Field(default=None, pattern=r"^\+?[1-9][0-9]{7,14}$")
+    whatsapp_bot_number: str | None = Field(
+        default=None, pattern=r"^(\+?[1-9][0-9]{7,14})?$"
+    )
+    support_email: str | None = Field(
+        default=None,
+        max_length=254,
+        pattern=r"^[a-zA-Z0-9_+-]+(\.[a-zA-Z0-9_+-]+)*@([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$",
+    )
     price_update_mode: str | None = Field(
         default=None, pattern="^(automatic|approval)$"
     )
