@@ -1,6 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { OfferActions } from "./offer-actions";
+import { CurrencyRates } from "./currency-rates";
+import { PriceEditor } from "./product-pricing";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -8,9 +11,7 @@ import { DataTable, DateText, ErrorNotice, FormField, Money, Pager, QueryPanel, 
 import { priceApprovalRequest } from "./contracts";
 
 interface Rate { id: string; base_currency: string; quote_currency: string; rate: string; source: string; source_type: string; is_active: boolean; effective_at: string }
-interface Currency { currency_code: string; update_mode: string; updated_at: string }
-interface Offer { id: string; variant_id: string; purchase_type: string; batch_id: string | null; moq_campaign_id: string | null; selling_price: string; shipping_fee: string; min_order_quantity: number; is_active: boolean; pricing_mode?: string; supplier_price?: string | null; supplier_currency?: string | null; estimated_expenses?: string; markup_percentage?: string | null; pending_price?: string | null; pending_pricing_snapshot?: { fingerprint: string; inputs: Record<string, string> } | null }
-interface Preview { fingerprint: string; inputs: { selling_price: string; exchange_rate?: string; exchange_rate_effective_at?: string; shipping_fee: string } }
+interface Offer { activation_issue?: string | null; id: string; variant_id: string; purchase_type: string; batch_id: string | null; moq_campaign_id: string | null; selling_price: string; shipping_fee: string; min_order_quantity: number; is_active: boolean; pricing_mode?: string; supplier_price?: string | null; supplier_currency?: string | null; estimated_expenses?: string; markup_percentage?: string | null; pending_price?: string | null; pending_pricing_snapshot?: { fingerprint: string; inputs: Record<string, string> } | null }
 interface VariantChoice { variant_id: string; product_name: string; variant_name: string; sku: string; is_active: boolean }
 interface BatchChoice { id: string; reference: string; name: string; status: string }
 interface CampaignChoice { id: string; batch_id: string; name: string; status: string }
@@ -18,34 +19,360 @@ interface CampaignChoice { id: string; batch_id: string; name: string; status: s
 export function PricingPage() { const ratesAllowed = useAllowed("exchange_rates.read"); const offersAllowed = useAllowed("offers.read"); const approvalsAllowed = useAllowed("pricing.approve"); const [tab, setTab] = useState(ratesAllowed ? "Exchange rates" : "Offers"); const tabs = [ratesAllowed ? "Exchange rates" : null, offersAllowed ? "Offers" : null, approvalsAllowed ? "Pending prices" : null].filter((value): value is string => value !== null); return <div className="space-y-6"><SectionHeading title="FX, pricing and offers" description="Prices are calculated and approved by the backend." /><Tabs items={tabs} current={tab} onChange={setTab} />{tab === "Exchange rates" ? <Rates /> : tab === "Offers" ? <Offers /> : <Pending />}</div>; }
 
 function Rates() {
-  const allowed = useAllowed("exchange_rates.read"); const canUpdate = useAllowed("exchange_rates.update"); const [offset, setOffset] = useState(0); const [currencyFilter, setCurrencyFilter] = useState(""); const params = new URLSearchParams({ limit: "20", offset: String(offset) }); if (currencyFilter) params.set("base_currency", currencyFilter.toUpperCase());
-  const rates = useResource<Page<Rate>>(["rates", offset, currencyFilter], allowed ? `/admin/exchange-rates?${params}` : null); const currencies = useResource<Currency[]>(["currencies"], allowed ? "/admin/currencies" : null); const action = useAdminMutation(); const [base, setBase] = useState(""); const [rate, setRate] = useState(""); const [source, setSource] = useState("");
+  const allowed = useAllowed("exchange_rates.read"); const [offset, setOffset] = useState(0); const [currencyFilter, setCurrencyFilter] = useState(""); const params = new URLSearchParams({ limit: "20", offset: String(offset) }); if (currencyFilter) params.set("base_currency", currencyFilter.toUpperCase());
+  const rates = useResource<Page<Rate>>(["rates", offset, currencyFilter], allowed ? `/admin/exchange-rates?${params}` : null);
   if (!allowed) return <Card role="alert">FX access is unavailable.</Card>;
-  return <div className="space-y-5"><Card className="space-y-3"><h3 className="font-semibold">Currency modes</h3><QueryPanel query={currencies} empty="No currencies configured.">{rows => <DataTable rows={rows} columns={[{ accessorKey: "currency_code", header: "Currency" }, { accessorKey: "update_mode", header: "Mode", cell: ({ row }) => <Status value={row.original.update_mode} /> }, { accessorKey: "updated_at", header: "Updated", cell: ({ row }) => <DateText value={row.original.updated_at} /> }, { id: "action", header: "Action", cell: ({ row }) => canUpdate ? <Button variant="outline" disabled={action.pending} onClick={() => void action.execute({ path: `/admin/currencies/${row.original.currency_code}/mode`, method: "PATCH", body: { update_mode: row.original.update_mode === "manual" ? "automatic" : "manual" }, confirm: `Switch ${row.original.currency_code} to ${row.original.update_mode === "manual" ? "automatic" : "manual"} mode?` })}>Change mode</Button> : null }]} />}</QueryPanel></Card>
-    {canUpdate && <Card><h3 className="mb-3 font-semibold">Set manual rate</h3><form onSubmit={async e => { e.preventDefault(); const result = await action.execute<Rate>({ path: "/admin/exchange-rates/manual", method: "POST", body: { base_currency: base.toUpperCase(), rate, source }, confirm: "Publish this manual exchange rate and recalculate affected prices?" }); if (result) { setBase(""); setRate(""); setSource(""); } }} className="grid gap-3 sm:grid-cols-3"><FormField label="Base currency"><Input required maxLength={3} value={base} onChange={e => setBase(e.target.value)} placeholder="USD" /></FormField><FormField label="Rate to NGN"><Input required type="text" inputMode="decimal" value={rate} onChange={e => setRate(e.target.value)} /></FormField><FormField label="Source"><Input required value={source} onChange={e => setSource(e.target.value)} /></FormField><Button type="submit" disabled={action.pending}>Publish manual rate</Button></form></Card>}
-    <Card className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Exchange-rate history</h3><Input className="max-w-28" aria-label="Filter currency" placeholder="Currency" maxLength={3} value={currencyFilter} onChange={e => { setCurrencyFilter(e.target.value); setOffset(0); }} /></div><QueryPanel query={rates} empty="No exchange rates.">{page => <><DataTable rows={page.items} columns={[{ accessorKey: "base_currency", header: "Pair", cell: ({ row }) => `${row.original.base_currency}/${row.original.quote_currency}` }, { accessorKey: "rate", header: "Rate" }, { accessorKey: "source", header: "Source" }, { accessorKey: "source_type", header: "Type" }, { accessorKey: "is_active", header: "Active", cell: ({ row }) => <Status value={row.original.is_active} /> }, { accessorKey: "effective_at", header: "Effective", cell: ({ row }) => <DateText value={row.original.effective_at} /> }]} /><Pager page={page} onChange={setOffset} /></>}</QueryPanel></Card><ErrorNotice error={action.error} /></div>;
+  return <div className="min-w-0 space-y-5"><CurrencyRates />
+    <Card className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Exchange-rate history</h3><Input className="max-w-28" aria-label="Filter currency" placeholder="Currency" maxLength={3} value={currencyFilter} onChange={e => { setCurrencyFilter(e.target.value); setOffset(0); }} /></div><QueryPanel query={rates} empty="No exchange rates.">{page => <><DataTable rows={page.items} columns={[{ accessorKey: "base_currency", header: "Pair", cell: ({ row }) => `${row.original.base_currency}/${row.original.quote_currency}` }, { accessorKey: "rate", header: "Rate" }, { accessorKey: "source", header: "Source" }, { accessorKey: "source_type", header: "Type" }, { accessorKey: "is_active", header: "Active", cell: ({ row }) => <Status value={row.original.is_active} /> }, { accessorKey: "effective_at", header: "Effective", cell: ({ row }) => <DateText value={row.original.effective_at} /> }]} /><Pager page={page} onChange={setOffset} /></>}</QueryPanel></Card></div>;
 }
 
 function Offers() {
-  const allowed = useAllowed("offers.read"); const canCreate = useAllowed("offers.create"); const canUpdate = useAllowed("offers.update"); const canActivate = useAllowed("offers.activate"); const canDeactivate = useAllowed("offers.deactivate"); const canPrice = useAllowed("pricing.update");
-  const canReadInventory = useAllowed("inventory.read"); const canReadBatches = useAllowed("batches.read"); const canReadCampaigns = useAllowed("moq_campaigns.read");
-  const [offset, setOffset] = useState(0); const [type, setType] = useState(""); const [variantFilter, setVariantFilter] = useState(""); const [selected, setSelected] = useState<string | null>(null); const params = new URLSearchParams({ limit: "20", offset: String(offset) }); if (type) params.set("purchase_type", type); if (variantFilter) params.set("variant_id", variantFilter);
-  const list = useResource<Page<Offer>>(["offers", offset, type, variantFilter], allowed ? `/admin/offers?${params}` : null); const detail = useResource<Offer>(["offer", selected], selected ? `/admin/offers/${selected}` : null); const action = useAdminMutation();
-  const variants = useResource<VariantChoice[]>(["inventory"], allowed && canReadInventory ? "/admin/inventory" : null); const batches = useResource<BatchChoice[]>(["batches"], canCreate && canReadBatches ? "/admin/batches" : null); const campaigns = useResource<CampaignChoice[]>(["campaigns"], canCreate && canReadCampaigns ? "/admin/moq-campaigns" : null);
-  const variantLabel = (id: string) => { const item = variants.data?.find(row => row.variant_id === id); return item ? `${item.product_name} · ${item.variant_name} · ${item.sku}` : "Variant details unavailable"; };
-  const [variantId, setVariantId] = useState(""); const [batchId, setBatchId] = useState(""); const [campaignId, setCampaignId] = useState(""); const [offerType, setOfferType] = useState("in_stock"); const [minimum, setMinimum] = useState("1");
+  const allowed = useAllowed("offers.read");
+  const canCreate = useAllowed("offers.create");
+  const canUpdate = useAllowed("offers.update");
+  const canPrice = useAllowed("pricing.update");
+  const canReadInventory = useAllowed("inventory.read");
+  const canReadBatches = useAllowed("batches.read");
+  const canReadCampaigns = useAllowed("moq_campaigns.read");
+  const [offset, setOffset] = useState(0);
+  const [type, setType] = useState("");
+  const [variantFilter, setVariantFilter] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const params = new URLSearchParams({ limit: "20", offset: String(offset) });
+  if (type) params.set("purchase_type", type);
+  if (variantFilter) params.set("variant_id", variantFilter);
+  const list = useResource<Page<Offer>>(
+    ["offers", offset, type, variantFilter],
+    allowed ? `/admin/offers?${params}` : null,
+  );
+  const detail = useResource<Offer>(["offer", selected], selected ? `/admin/offers/${selected}` : null);
+  const action = useAdminMutation();
+  const variants = useResource<VariantChoice[]>(
+    ["inventory"],
+    allowed && canReadInventory ? "/admin/inventory" : null,
+  );
+  const batches = useResource<BatchChoice[]>(
+    ["batches"],
+    canCreate && canReadBatches ? "/admin/batches" : null,
+  );
+  const campaigns = useResource<CampaignChoice[]>(
+    ["campaigns"],
+    canCreate && canReadCampaigns ? "/admin/moq-campaigns" : null,
+  );
+  const editor = useRef<HTMLDivElement>(null);
+  const creator = useRef<HTMLDivElement>(null);
+  const create = useAdminMutation();
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (selected && detail.data?.id === selected) editor.current?.scrollIntoView?.({ block: "start" });
+  }, [selected, detail.data?.id]);
+  function selectOffer(id: string) {
+    setNotice("");
+    setSelected(id);
+    if (selected === id) editor.current?.scrollIntoView?.({ block: "start" });
+  }
+  function deleted(offer: Offer) {
+    setSelected(null);
+    setVariantId(offer.variant_id);
+    setOfferType(offer.purchase_type);
+    setBatchId(offer.batch_id ?? "");
+    setCampaignId(offer.moq_campaign_id ?? "");
+    setMinimum(String(offer.min_order_quantity));
+    setOffset(0);
+    action.clearError();
+    create.clearError();
+    setNotice(
+      canCreate
+        ? "Offer deleted. Review the previous selection below to create a replacement."
+        : "Offer deleted.",
+    );
+    creator.current?.scrollIntoView?.({ block: "start" });
+  }
+  const variantLabel = (id: string) => {
+    const item = variants.data?.find((row) => row.variant_id === id);
+    return item ? `${item.product_name} · ${item.variant_name} · ${item.sku}` : "Variant details unavailable";
+  };
+  const [variantId, setVariantId] = useState("");
+  const [batchId, setBatchId] = useState("");
+  const [campaignId, setCampaignId] = useState("");
+  const [offerType, setOfferType] = useState("in_stock");
+  const [minimum, setMinimum] = useState("1");
   if (!allowed) return <Card role="alert">Offers access is unavailable.</Card>;
-  return <div className="space-y-5"><div className="flex flex-wrap gap-3"><select aria-label="Variant filter" className="max-w-sm rounded-lg border border-line p-2.5" value={variantFilter} onChange={e => { setVariantFilter(e.target.value); setOffset(0); }}><option value="">All variants</option>{variants.data?.map(row => <option key={row.variant_id} value={row.variant_id}>{row.product_name} · {row.variant_name} · {row.sku}</option>)}</select><select aria-label="Purchase type filter" className="rounded-lg border border-line p-2.5" value={type} onChange={e => { setType(e.target.value); setOffset(0); }}><option value="">All types</option><option value="in_stock">In stock</option><option value="preorder">Preorder</option><option value="moq">MOQ</option></select></div>
-    {canCreate && <Card><h3 className="mb-3 font-semibold">New purchase offer</h3><form onSubmit={async e => { e.preventDefault(); const result = await action.execute<Offer>({ path: "/admin/offers", method: "POST", body: { variant_id: variantId, purchase_type: offerType, batch_id: offerType === "in_stock" ? null : batchId, moq_campaign_id: offerType === "moq" ? campaignId : null, min_order_quantity: Number(minimum) } }); if (result) { setSelected(result.id); setVariantId(""); } }} className="grid gap-3 sm:grid-cols-3"><FormField label="Product and variant"><select required className="w-full rounded-lg border border-line p-2.5" value={variantId} onChange={e => setVariantId(e.target.value)}><option value="">Choose variant</option>{variants.data?.filter(row => row.is_active).map(row => <option key={row.variant_id} value={row.variant_id}>{row.product_name} · {row.variant_name} · {row.sku}</option>)}</select></FormField><FormField label="Purchase type"><select className="w-full rounded-lg border border-line p-2.5" value={offerType} onChange={e => { setOfferType(e.target.value); setBatchId(""); setCampaignId(""); }}><option value="in_stock">In stock</option><option value="preorder">Preorder</option><option value="moq">MOQ</option></select></FormField><FormField label="Minimum quantity"><Input required type="number" min="1" value={minimum} onChange={e => setMinimum(e.target.value)} /></FormField>{offerType !== "in_stock" && <FormField label="Procurement batch"><select required className="w-full rounded-lg border border-line p-2.5" value={batchId} onChange={e => { setBatchId(e.target.value); setCampaignId(""); }}><option value="">Choose batch</option>{batches.data?.filter(row => ["draft", "open"].includes(row.status)).map(row => <option key={row.id} value={row.id}>{row.reference} · {row.name}</option>)}</select></FormField>}{offerType === "moq" && <FormField label="MOQ campaign"><select required className="w-full rounded-lg border border-line p-2.5" value={campaignId} onChange={e => setCampaignId(e.target.value)}><option value="">Choose campaign</option>{campaigns.data?.filter(row => row.batch_id === batchId && ["draft", "open"].includes(row.status)).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></FormField>}<Button type="submit" disabled={action.pending || !variants.data || (offerType !== "in_stock" && !batches.data) || (offerType === "moq" && !campaigns.data)}>Create offer</Button></form></Card>}
-    <QueryPanel query={list} empty="No offers match the filters.">{page => <><DataTable rows={page.items} onSelect={row => setSelected(row.id)} columns={[{ id: "variant", header: "Product and variant", cell: ({ row }) => variantLabel(row.original.variant_id) }, { accessorKey: "purchase_type", header: "Type" }, { accessorKey: "selling_price", header: "Price", cell: ({ row }) => <Money value={row.original.selling_price} /> }, { accessorKey: "is_active", header: "Status", cell: ({ row }) => <Status value={row.original.is_active} /> }]} /><Pager page={page} onChange={setOffset} /></>}</QueryPanel>
-    {selected && <QueryPanel query={detail}>{offer => <Card className="space-y-4"><h3 className="text-xl font-bold">{variantLabel(offer.variant_id)}</h3><p className="text-sm">{offer.purchase_type.replaceAll("_", " ")} · {offer.batch_id ? batches.data?.find(row => row.id === offer.batch_id)?.reference ?? "Batch details unavailable" : "Available stock"} · minimum {offer.min_order_quantity}</p><p className="text-sm">Selling price <Money value={offer.selling_price} /> · shipping <Money value={offer.shipping_fee} /> · <Status value={offer.is_active} /></p><div className="flex flex-wrap gap-2">{canUpdate && !offer.is_active && <form onSubmit={async e => { e.preventDefault(); await action.execute({ path: `/admin/offers/${offer.id}`, method: "PATCH", body: { min_order_quantity: Number(minimum) } }); }} className="flex gap-2"><Input aria-label="Minimum order quantity" type="number" min="1" value={minimum} onChange={e => setMinimum(e.target.value)} /><Button type="submit">Update minimum</Button></form>}{!offer.is_active && canActivate && <Button onClick={() => void action.execute({ path: `/admin/offers/${offer.id}/status`, method: "PATCH", body: { is_active: true }, confirm: "Activate this offer? Backend eligibility checks apply." })}>Activate</Button>}{offer.is_active && canDeactivate && <Button variant="outline" onClick={() => void action.execute({ path: `/admin/offers/${offer.id}/status`, method: "PATCH", body: { is_active: false }, confirm: "Deactivate this offer?" })}>Deactivate</Button>}</div>{canPrice && <PriceEditor key={`${offer.id}:${offer.selling_price}:${offer.pending_price}`} offer={offer} />}{offer.pending_price && <p className="rounded-lg bg-amber-50 p-3 text-sm">A price of <Money value={offer.pending_price} /> awaits approval. Recalculation may be required if inputs changed.</p>}<ErrorNotice error={action.error} /></Card>}</QueryPanel>}
-  </div>;
-}
-
-function PriceEditor({ offer }: { offer: Offer }) {
-  const [mode, setMode] = useState(offer.pricing_mode ?? "fixed"); const [selling, setSelling] = useState(offer.selling_price); const [supplier, setSupplier] = useState(offer.supplier_price ?? ""); const [currency, setCurrency] = useState(offer.supplier_currency ?? ""); const [expenses, setExpenses] = useState(offer.estimated_expenses ?? "0.00"); const [markup, setMarkup] = useState(offer.markup_percentage ?? ""); const [shipping, setShipping] = useState(offer.shipping_fee); const [preview, setPreview] = useState<Preview | null>(null); const action = useAdminMutation();
-  const body = { pricing_mode: mode, selling_price: mode === "fixed" ? selling : null, supplier_price: mode === "dynamic" ? supplier : null, supplier_currency: mode === "dynamic" ? currency.toUpperCase() : null, estimated_expenses: expenses, markup_percentage: mode === "dynamic" && markup ? markup : null, shipping_fee: shipping };
-  return <div className="space-y-3 border-t border-line pt-4"><h4 className="font-semibold">Backend price calculation</h4><div className="grid gap-3 sm:grid-cols-3"><FormField label="Mode"><select className="w-full rounded-lg border border-line p-2.5" value={mode} onChange={e => { setMode(e.target.value); setPreview(null); }}><option value="fixed">Fixed</option><option value="dynamic">Dynamic</option></select></FormField>{mode === "fixed" ? <FormField label="Selling price"><Input type="text" inputMode="decimal" value={selling} onChange={e => { setSelling(e.target.value); setPreview(null); }} /></FormField> : <><FormField label="Supplier price"><Input type="text" inputMode="decimal" value={supplier} onChange={e => { setSupplier(e.target.value); setPreview(null); }} /></FormField><FormField label="Supplier currency"><Input maxLength={3} value={currency} onChange={e => { setCurrency(e.target.value); setPreview(null); }} /></FormField><FormField label="Estimated expenses"><Input type="text" inputMode="decimal" value={expenses} onChange={e => { setExpenses(e.target.value); setPreview(null); }} /></FormField><FormField label="Markup % (blank: default)"><Input type="text" inputMode="decimal" value={markup} onChange={e => { setMarkup(e.target.value); setPreview(null); }} /></FormField></>}<FormField label="Shipping fee"><Input type="text" inputMode="decimal" value={shipping} onChange={e => { setShipping(e.target.value); setPreview(null); }} /></FormField></div><div className="flex gap-2"><Button variant="outline" disabled={action.pending} onClick={async () => { const result = await action.execute<Preview>({ path: `/admin/offers/${offer.id}/price-preview`, method: "POST", body }); if (result) setPreview(result); }}>Preview</Button><Button disabled={action.pending || !preview} onClick={async () => { const result = await action.execute<Offer>({ path: `/admin/offers/${offer.id}/pricing`, method: "PATCH", body, confirm: "Save this backend-calculated price or proposal?" }); if (result) setPreview(null); }}>Save pricing</Button></div>{preview && <p className="rounded-lg bg-blue-50 p-3 text-sm">Backend preview: <Money value={preview.inputs.selling_price} /> plus shipping <Money value={preview.inputs.shipping_fee} />{preview.inputs.exchange_rate ? ` · FX rate ${preview.inputs.exchange_rate}` : ""}. Fingerprint {preview.fingerprint.slice(0, 12)}…</p>}<ErrorNotice error={action.error} /></div>;
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap gap-3">
+        <select
+          aria-label="Variant filter"
+          className="max-w-sm rounded-lg border border-line p-2.5"
+          value={variantFilter}
+          onChange={(e) => {
+            setVariantFilter(e.target.value);
+            setOffset(0);
+          }}
+        >
+          <option value="">All variants</option>
+          {variants.data?.map((row) => (
+            <option key={row.variant_id} value={row.variant_id}>
+              {row.product_name} · {row.variant_name} · {row.sku}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Purchase type filter"
+          className="rounded-lg border border-line p-2.5"
+          value={type}
+          onChange={(e) => {
+            setType(e.target.value);
+            setOffset(0);
+          }}
+        >
+          <option value="">All types</option>
+          <option value="in_stock">In stock</option>
+          <option value="preorder">Preorder</option>
+          <option value="moq">MOQ</option>
+        </select>
+      </div>
+      <div ref={creator} className="scroll-mt-24">
+        {notice && (
+          <p role="status" className="mb-3 text-sm font-semibold">
+            {notice}
+          </p>
+        )}
+        {canCreate && (
+          <Card>
+            <h3 className="mb-3 font-semibold">New purchase offer</h3>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const result = await create.execute<Offer>({
+                  path: "/admin/offers",
+                  method: "POST",
+                  body: {
+                    variant_id: variantId,
+                    purchase_type: offerType,
+                    batch_id: offerType === "in_stock" ? null : batchId,
+                    moq_campaign_id: offerType === "moq" ? campaignId : null,
+                    min_order_quantity: Number(minimum),
+                  },
+                });
+                if (result) {
+                  selectOffer(result.id);
+                  setVariantId("");
+                }
+              }}
+              className="grid gap-3 sm:grid-cols-3"
+            >
+              <FormField label="Product and variant">
+                <select
+                  required
+                  className="w-full rounded-lg border border-line p-2.5"
+                  value={variantId}
+                  onChange={(e) => setVariantId(e.target.value)}
+                >
+                  <option value="">Choose variant</option>
+                  {variants.data
+                    ?.filter((row) => row.is_active)
+                    .map((row) => (
+                      <option key={row.variant_id} value={row.variant_id}>
+                        {row.product_name} · {row.variant_name} · {row.sku}
+                      </option>
+                    ))}
+                </select>
+              </FormField>
+              <FormField label="Purchase type">
+                <select
+                  className="w-full rounded-lg border border-line p-2.5"
+                  value={offerType}
+                  onChange={(e) => {
+                    setOfferType(e.target.value);
+                    setBatchId("");
+                    setCampaignId("");
+                  }}
+                >
+                  <option value="in_stock">In stock</option>
+                  <option value="preorder">Preorder</option>
+                  <option value="moq">MOQ</option>
+                </select>
+              </FormField>
+              <FormField label="Minimum quantity">
+                <Input
+                  required
+                  type="number"
+                  min="1"
+                  value={minimum}
+                  onChange={(e) => setMinimum(e.target.value)}
+                />
+              </FormField>
+              {offerType !== "in_stock" && (
+                <FormField label="Procurement batch">
+                  <select
+                    required
+                    className="w-full rounded-lg border border-line p-2.5"
+                    value={batchId}
+                    onChange={(e) => {
+                      setBatchId(e.target.value);
+                      setCampaignId("");
+                    }}
+                  >
+                    <option value="">Choose batch</option>
+                    {batches.data
+                      ?.filter((row) => ["draft", "open"].includes(row.status))
+                      .map((row) => (
+                        <option key={row.id} value={row.id}>
+                          {row.reference} · {row.name}
+                        </option>
+                      ))}
+                  </select>
+                </FormField>
+              )}
+              {offerType === "moq" && (
+                <FormField label="MOQ campaign">
+                  <select
+                    required
+                    className="w-full rounded-lg border border-line p-2.5"
+                    value={campaignId}
+                    onChange={(e) => setCampaignId(e.target.value)}
+                  >
+                    <option value="">Choose campaign</option>
+                    {campaigns.data
+                      ?.filter((row) => row.batch_id === batchId && ["draft", "open"].includes(row.status))
+                      .map((row) => (
+                        <option key={row.id} value={row.id}>
+                          {row.name}
+                        </option>
+                      ))}
+                  </select>
+                </FormField>
+              )}
+              <Button
+                type="submit"
+                disabled={
+                  create.pending ||
+                  !variants.data ||
+                  (offerType !== "in_stock" && !batches.data) ||
+                  (offerType === "moq" && !campaigns.data)
+                }
+              >
+                Create offer
+              </Button>
+            </form>
+            <ErrorNotice error={create.error} />
+          </Card>
+        )}
+      </div>
+      <QueryPanel query={list} empty="No offers match the filters.">
+        {(page) => (
+          <>
+            <DataTable
+              rows={page.items}
+              onSelect={(row) => selectOffer(row.id)}
+              columns={[
+                {
+                  id: "variant",
+                  header: "Product and variant",
+                  cell: ({ row }) => variantLabel(row.original.variant_id),
+                },
+                { accessorKey: "purchase_type", header: "Type" },
+                {
+                  accessorKey: "selling_price",
+                  header: "Price",
+                  cell: ({ row }) => <Money value={row.original.selling_price} />,
+                },
+                {
+                  accessorKey: "is_active",
+                  header: "Status",
+                  cell: ({ row }) => <Status value={row.original.is_active} />,
+                },
+                {
+                  id: "manage",
+                  header: "Actions",
+                  cell: ({ row }) => (
+                    <Button
+                      variant="outline"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectOffer(row.original.id);
+                      }}
+                    >
+                      Manage
+                    </Button>
+                  ),
+                },
+              ]}
+            />
+            <Pager page={page} onChange={setOffset} />
+          </>
+        )}
+      </QueryPanel>
+      <div ref={editor} className="scroll-mt-24">
+        {selected && (
+          <QueryPanel query={detail}>
+            {(offer) => (
+              <Card className="space-y-4">
+                <h3 className="text-xl font-bold">{variantLabel(offer.variant_id)}</h3>
+                <p className="text-sm">
+                  {offer.purchase_type.replaceAll("_", " ")} ·{" "}
+                  {offer.batch_id
+                    ? (batches.data?.find((row) => row.id === offer.batch_id)?.reference ??
+                      "Batch details unavailable")
+                    : "Available stock"}{" "}
+                  · minimum {offer.min_order_quantity}
+                </p>
+                <p className="text-sm">
+                  Selling price <Money value={offer.selling_price} /> · shipping{" "}
+                  <Money value={offer.shipping_fee} /> · <Status value={offer.is_active} />
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {canUpdate && !offer.is_active && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        await action.execute({
+                          path: `/admin/offers/${offer.id}`,
+                          method: "PATCH",
+                          body: { min_order_quantity: Number(minimum) },
+                        });
+                      }}
+                      className="flex gap-2"
+                    >
+                      <Input
+                        aria-label="Minimum order quantity"
+                        type="number"
+                        min="1"
+                        value={minimum}
+                        onChange={(e) => setMinimum(e.target.value)}
+                      />
+                      <Button type="submit">Update minimum</Button>
+                    </form>
+                  )}
+                </div>
+                <OfferActions
+                  key={offer.id}
+                  offer={offer}
+                  label={variantLabel(offer.variant_id) + " · " + offer.purchase_type}
+                  disabled={action.pending}
+                  onDeleted={() => deleted(offer)}
+                />
+                {canPrice && (
+                  <PriceEditor
+                    key={`${offer.id}:${offer.selling_price}:${offer.pending_price}`}
+                    targets={[{ ...offer, label: "Selected offer" }]}
+                  />
+                )}
+                {offer.pending_price && (
+                  <p className="rounded-lg bg-amber-50 p-3 text-sm">
+                    A price of <Money value={offer.pending_price} /> awaits approval. Recalculation may be
+                    required if inputs changed.
+                  </p>
+                )}
+                <ErrorNotice error={action.error} />
+              </Card>
+            )}
+          </QueryPanel>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function Pending() {

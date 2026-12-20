@@ -20,6 +20,14 @@ from app.db.mixins import CreatedAtMixin, TimestampMixin
 
 class Category(TimestampMixin, Base):
     __tablename__ = "categories"
+    parent_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("categories.id"), index=True
+    )
+    image_url: Mapped[str | None] = mapped_column(Text)
+    featured: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    sort_order: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    seo_title: Mapped[str | None] = mapped_column(String(150))
+    seo_description: Mapped[str | None] = mapped_column(String(320))
     id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), primary_key=True, default=uuid4
     )

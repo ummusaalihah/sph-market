@@ -1,18 +1,20 @@
 # ruff: noqa: B008
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.modules.catalogue.service import get_required
 from app.modules.identity.dependencies import require_permission
 from app.modules.identity.models import User
 from app.modules.offers.models import PurchaseOffer
 from app.modules.offers.router import output as offer_output
+from app.modules.offers.service import get_offer
+from app.modules.pricing.fx import configured_provider, refresh
 from app.modules.pricing.models import CurrencySettings, ExchangeRate
 from app.modules.pricing.service import (
     approve_offer_price,
@@ -22,6 +24,7 @@ from app.modules.pricing.service import (
     set_manual_rate,
     update_offer_price,
 )
+from app.modules.settings.models import BusinessSettings
 
 router = APIRouter(tags=["pricing"])
 
@@ -48,6 +51,7 @@ class Mode(Input):
 
 
 class Price(Input):
+    expected_fingerprint: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     pricing_mode: str = Field(pattern="^(fixed|dynamic)$")
     selling_price: Decimal | None = Field(
         default=None, gt=0, max_digits=14, decimal_places=2
@@ -162,21 +166,67 @@ async def manual_rate(
 
 @router.get("/admin/currencies")
 async def currencies(
+    request: Request,
     session: AsyncSession = Depends(get_db),
     user: User = Depends(require_permission("exchange_rates.read")),
 ):
-    return [
-        {
-            "currency_code": row.currency_code,
-            "update_mode": row.update_mode,
-            "updated_at": row.updated_at,
-        }
-        for row in (
-            await session.scalars(
-                select(CurrencySettings).order_by(CurrencySettings.currency_code)
+    provider = getattr(request.app.state, "fx_provider", None) or configured_provider(
+        request.app.state.settings
+    )
+    settings = await session.get(BusinessSettings, 1)
+    count = (
+        select(func.count(PurchaseOffer.id))
+        .where(
+            PurchaseOffer.deleted_at.is_(None),
+            PurchaseOffer.pricing_mode == "dynamic",
+            PurchaseOffer.supplier_currency == CurrencySettings.currency_code,
+        )
+        .correlate(CurrencySettings)
+        .scalar_subquery()
+    )
+    result = []
+    for row, rate, affected in await session.execute(
+        select(CurrencySettings, ExchangeRate, count)
+        .outerjoin(
+            ExchangeRate,
+            (ExchangeRate.base_currency == CurrencySettings.currency_code)
+            & ExchangeRate.is_active.is_(True),
+        )
+        .order_by(CurrencySettings.currency_code)
+    ):
+        status = (
+            "missing"
+            if not rate
+            else "stale"
+            if row.update_mode == "automatic"
+            and (
+                rate.source_type != "automatic"
+                or rate.effective_at
+                < datetime.now(UTC) - timedelta(minutes=settings.rate_max_age_minutes)
             )
-        ).all()
-    ]
+            else "active"
+        )
+        result.append(
+            {
+                "currency_code": row.currency_code,
+                "update_mode": row.update_mode,
+                "updated_at": row.updated_at,
+                "revision": row.revision,
+                "max_age_minutes": settings.rate_max_age_minutes,
+                "provider": provider.name
+                if provider and row.currency_code in provider.currencies
+                else None,
+                "last_success_at": row.last_success_at,
+                "next_refresh_at": row.next_refresh_at,
+                "last_error": row.last_error,
+                "affected": affected,
+                "status": status,
+                "rate": str(rate.rate) if rate else None,
+                "source": rate.source if rate else None,
+                "observed_at": rate.effective_at if rate else None,
+            }
+        )
+    return result
 
 
 @router.patch("/admin/currencies/{code}/mode")
@@ -194,10 +244,30 @@ async def currency_mode(
 
 
 @router.post("/admin/currencies/{code}/refresh")
+@router.post("/admin/currencies/{code}/test")
 async def refresh_currency(
-    code: str, user: User = Depends(require_permission("exchange_rates.update"))
+    code: str,
+    request: Request,
+    activate: bool = False,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("exchange_rates.update")),
 ):
-    raise HTTPException(503, "Automatic FX provider is not configured")
+    provider = getattr(request.app.state, "fx_provider", None) or configured_provider(
+        request.app.state.settings
+    )
+    try:
+        return await refresh(
+            session,
+            provider,
+            code,
+            actor=user.id,
+            test=request.url.path.endswith("/test"),
+            activate=activate,
+        )
+    except LookupError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/admin/pricing/pending")
@@ -209,7 +279,10 @@ async def pending(
         offer_output(offer, True)
         for offer in (
             await session.scalars(
-                select(PurchaseOffer).where(PurchaseOffer.pending_price.is_not(None))
+                select(PurchaseOffer).where(
+                    PurchaseOffer.deleted_at.is_(None),
+                    PurchaseOffer.pending_price.is_not(None),
+                )
             )
         ).all()
     ]
@@ -223,11 +296,24 @@ async def preview(
     user: User = Depends(require_permission("pricing.update")),
 ):
     try:
-        return await price_snapshot(
+        snapshot = await price_snapshot(
             session,
-            await get_required(session, PurchaseOffer, identifier),
+            await get_offer(session, identifier),
             payload.model_dump(exclude_none=True),
         )
+        inputs = snapshot["inputs"]
+        total = Decimal(inputs["selling_price"]) + Decimal(inputs["shipping_fee"])
+        breakdown = {"unit_total": f"{total:.2f}"}
+        if inputs["pricing_mode"] == "dynamic":
+            converted = Decimal(inputs["supplier_price"]) * Decimal(
+                inputs["exchange_rate"]
+            )
+            buffered = converted * (1 + Decimal(inputs["buffer_percentage"]) / 100)
+            breakdown.update(
+                converted=str(converted),
+                landed=str(buffered + Decimal(inputs["estimated_expenses"])),
+            )
+        return {**snapshot, "breakdown": breakdown}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

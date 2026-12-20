@@ -512,6 +512,9 @@ async def apply_refund_result(
     )
     if transaction.status == "successful":
         return transaction
+    provider_id=payment.provider_transaction_id
+    if payment.combined_reference:
+        provider_id=await session.scalar(select(Payment.provider_transaction_id).where(Payment.reference==payment.combined_reference))
     valid = (
         proof.reference == transaction.reference
         and proof.amount_kobo == int(transaction.amount * 100)
@@ -519,11 +522,11 @@ async def apply_refund_result(
         and proof.provider_refund_id is not None
         and (
             proof.transaction_reference is None
-            or proof.transaction_reference == payment.reference
+            or proof.transaction_reference == payment.provider_reference
         )
         and (
             proof.transaction_id is None
-            or proof.transaction_id == payment.provider_transaction_id
+            or proof.transaction_id == provider_id
         )
     )
     transaction.verified_at = datetime.now(UTC)

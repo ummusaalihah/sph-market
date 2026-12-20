@@ -7,7 +7,7 @@ from decimal import ROUND_CEILING, Decimal
 from uuid import UUID
 
 import jwt
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, ResourceNotFoundError
@@ -53,7 +53,6 @@ async def calculate_groups(
     groups: dict[str, dict] = {}
     stock_requested: dict[UUID, int] = defaultdict(int)
     stock_available: dict[UUID, int] = {}
-    now = datetime.now(UTC)
     # Acquire each resource class in a stable order before evaluating lines.
     offer_query = (
         select(PurchaseOffer)
@@ -93,6 +92,7 @@ async def calculate_groups(
     batches = await load_rows(ProcurementBatch, batch_ids)
     campaigns = await load_rows(MoqCampaign, campaign_ids)
     variants = await load_rows(ProductVariant, variant_ids)
+    now = datetime.now(UTC)  # Lock waits may cross the batch deadline.
     for offer_id in sorted(quantities, key=str):
         offer = offers.get(offer_id)
         if offer is None or not offer.is_active or offer.selling_price <= 0:
@@ -131,7 +131,11 @@ async def calculate_groups(
                 key = f"preorder:{batch.id}"
             else:
                 raise ConflictError("Invalid purchase offer")
-        if offer.pricing_mode == "dynamic" and offer.supplier_currency:
+        if (
+            offer.pricing_mode == "dynamic"
+            and offer.supplier_currency
+            and offer.supplier_currency != "NGN"
+        ):
             mode = await session.get(CurrencySettings, offer.supplier_currency)
             rate = (
                 await session.get(ExchangeRate, offer.exchange_rate_id)
@@ -155,7 +159,9 @@ async def calculate_groups(
                 "moq_campaign_id": str(offer.moq_campaign_id)
                 if offer.moq_campaign_id
                 else None,
+                "batch_name": batch.name if batch else None,
                 "shipping_method": batch.shipping_method if batch else None,
+                "closes_at": batch.closes_at.isoformat() if batch else None,
                 "estimated_arrival_at": batch.estimated_arrival_at.isoformat()
                 if batch and batch.estimated_arrival_at
                 else None,
@@ -231,9 +237,16 @@ async def create_orders(
     secret: str,
     *,
     source: str = "web",
+    guest_digest: str | None = None,
+    checkout_config=None,
     actor_id: UUID | None = None,
 ) -> dict:
-    request_hash = fingerprint(payload.model_dump(mode="json"))
+    body = payload.model_dump(mode="json")
+    if payload.acceptance is None:
+        body.pop("acceptance", None)
+    request_hash = fingerprint(body)
+    if guest_digest:
+        request_hash = fingerprint([request_hash, guest_digest])
     await session.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
         {"key": f"checkout:{source}:{payload.idempotency_key}"},
@@ -247,7 +260,22 @@ async def create_orders(
     if previous:
         if previous.request_fingerprint != request_hash:
             raise ConflictError("Idempotency key was used for a different checkout")
+        if guest_digest and not await session.scalar(
+            select(Order.id).where(
+                Order.guest_digest == guest_digest,
+                Order.reference == previous.result["orders"][0]["reference"],
+            )
+        ):
+            raise ResourceNotFoundError()
         return previous.result
+    from app.modules.orders.store_config import accepted
+
+    documents = (
+        accepted(checkout_config, payload.acceptance)
+        if checkout_config and source == "web"
+        else None
+    )
+    accepted_at = datetime.now(UTC) if documents else None
     try:
         claims = jwt.decode(payload.quote_token, secret, algorithms=["HS256"])
     except jwt.PyJWTError as exc:
@@ -277,6 +305,8 @@ async def create_orders(
         }
     )
     current = await calculate_groups(session, selected_request, lock=True)
+    if claims["exp"] <= datetime.now(UTC).timestamp():
+        raise ConflictError("Quote expired; request a new quote")
     if current != selected_quoted:
         raise ConflictError("Purchase terms changed; request a new quote")
     customer = await find_or_create_guest(session, payload.customer)
@@ -305,6 +335,13 @@ async def create_orders(
             customer_name=payload.customer.full_name,
             customer_phone=payload.customer.phone_number,
             customer_email=payload.customer.email,
+            guest_digest=guest_digest,
+            accepted_documents=documents,
+            accepted_at=accepted_at,
+            messaging_allowed=None
+            if "whatsapp_consent" not in payload.customer.model_fields_set
+            or source != "web"
+            else payload.customer.whatsapp_consent,
             customer_note=payload.customer_note,
             idempotency_key=fingerprint([payload.idempotency_key, group["key"]]),
             idempotency_scope=source,
@@ -344,6 +381,7 @@ async def create_orders(
         result["orders"].append(
             {
                 "id": str(order.id),
+                "group_key": group["key"],
                 "reference": order.reference,
                 "status": "pending",
                 "purchase_type": order.purchase_type,
@@ -362,7 +400,16 @@ async def create_orders(
             entity_id=str(order.id),
             new_values={"source": source, "total_amount": group["total_amount"]},
         )
-        await queue_event(session, order, "order_received", str(order.id))
+        await queue_event(
+            session,
+            order,
+            "order_received",
+            str(order.id),
+            amount_parameters=[
+                group["required_initial_payment"],
+                group["total_amount"],
+            ],
+        )
     session.add(
         CheckoutRequest(
             scope=source,
@@ -378,31 +425,34 @@ async def create_orders(
 async def release_expired_unpaid(
     session: AsyncSession, *, now: datetime | None = None
 ) -> int:
-    """M4 expiry for orders that cannot yet have initialized payment attempts."""
+    """Skip disputed attempts before limiting, then recheck after acquiring locks."""
+    from app.modules.payments.models import Payment, WebhookInbox
+
     now = now or datetime.now(UTC)
-    orders = (
-        await session.scalars(
-            select(Order)
-            .where(Order.status == "pending", Order.quote_expires_at <= now)
-            .order_by(Order.id)
-            .limit(100)
-            .with_for_update(skip_locked=True)
+    blocked = []
+    if await session.scalar(text("SELECT to_regclass('payments')")):
+        blocked.append(
+            select(Payment.id).where(
+                Payment.order_id == Order.id,
+                Payment.status.in_(("pending", "successful")) | Payment.requires_review.is_(True),
+            ).exists()
         )
-    ).all()
+        if await session.scalar(text("SELECT to_regclass('payment_webhook_inbox')")):
+            blocked.append(
+                select(WebhookInbox.id)
+                .join(Payment, func.coalesce(Payment.combined_reference,Payment.reference) == WebhookInbox.reference)
+                .where(Payment.order_id == Order.id, WebhookInbox.status.in_(("pending", "processing", "retry")))
+                .exists()
+            )
+    candidates = select(Order).where(
+        Order.status == "pending", Order.quote_expires_at <= now, *(~rule for rule in blocked)
+    )
+    orders = (await session.scalars(
+        candidates.order_by(Order.quote_expires_at, Order.id).limit(100).with_for_update(skip_locked=True)
+    )).all()
     count = 0
-    payment_table_exists = await session.scalar(text("SELECT to_regclass('payments')"))
-    inbox_table_exists = await session.scalar(text("SELECT to_regclass('payment_webhook_inbox')"))
     for order in orders:
-        if payment_table_exists and await session.scalar(
-            text("SELECT 1 FROM payments WHERE order_id = :order_id AND (status IN ('pending','successful') OR requires_review) LIMIT 1"),
-            {"order_id": order.id},
-        ):
-            # Any initialized attempt requires M5 provider reconciliation.
-            continue
-        if payment_table_exists and inbox_table_exists and await session.scalar(
-            text("SELECT 1 FROM payment_webhook_inbox w JOIN payments p ON p.reference = w.reference WHERE p.order_id = :order_id AND w.status IN ('pending','processing','retry') LIMIT 1"),
-            {"order_id": order.id},
-        ):
+        if blocked and not await session.scalar(candidates.with_only_columns(Order.id).where(Order.id == order.id)):
             continue
         items = (
             await session.scalars(

@@ -41,6 +41,10 @@ class CheckoutRequest(TimestampMixin, Base):
 
 class Order(TimestampMixin, Base):
     __tablename__ = "orders"
+    guest_digest: Mapped[str | None] = mapped_column(String(64), index=True)
+    accepted_documents: Mapped[dict | None] = mapped_column(JSONB, deferred=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    messaging_allowed: Mapped[bool | None]
     __table_args__ = (
         UniqueConstraint("reference", name="uq_orders_reference"),
         UniqueConstraint(
@@ -76,7 +80,10 @@ class Order(TimestampMixin, Base):
             "fulfilment_method IN ('pickup','delivery')", name="ck_orders_fulfilment"
         ),
         CheckConstraint("currency = 'NGN'", name="ck_orders_currency"),
-        CheckConstraint("cancellation_initiator IS NULL OR cancellation_initiator IN ('customer','business')", name="ck_orders_cancellation_initiator"),
+        CheckConstraint(
+            "cancellation_initiator IS NULL OR cancellation_initiator IN ('customer','business')",
+            name="ck_orders_cancellation_initiator",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -116,7 +123,9 @@ class Order(TimestampMixin, Base):
     quote_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    procurement_qualified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    procurement_qualified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancellation_reason: Mapped[str | None] = mapped_column(Text)

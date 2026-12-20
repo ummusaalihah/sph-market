@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.modules.audit.service import record_audit
 from app.modules.notifications.service import queue_event
@@ -24,7 +25,10 @@ async def _deadline_qualified_credit(session: AsyncSession, order: Order, closes
     incoming = (await session.scalars(select(OrderRollover).where(OrderRollover.destination_order_id == order.id, OrderRollover.status == "completed"))).all()
     for rollover in incoming:
         for allocation in rollover.payment_allocations:
-            original = await session.get(Payment, UUID(allocation["payment_id"]))
+            original = (await session.execute(
+                select(Payment.status, Payment.verified_at, Payment.requires_review, Payment.paid_at)
+                .where(Payment.id == UUID(allocation["payment_id"]))
+            )).one_or_none()
             if original and original.status == "successful" and original.verified_at and not original.requires_review and original.paid_at and original.paid_at <= closes_at:
                 credited += Decimal(allocation["amount"])
     return credited
@@ -35,7 +39,11 @@ async def campaign_progress(session: AsyncSession, campaign: MoqCampaign) -> dic
         quantity = campaign.finalized_quantity or 0
         return {"qualified_quantity": quantity, "threshold_met": campaign.status == "successful", "finalized": True, "largest_qualified_order_units": None}
     batch = await session.get(ProcurementBatch, campaign.batch_id)
-    orders = (await session.scalars(select(Order).where(Order.moq_campaign_id == campaign.id, Order.status == "confirmed"))).all()
+    orders = (await session.scalars(
+        select(Order)
+        .options(load_only(Order.id, Order.total_amount, Order.required_deposit_percentage, raiseload=True))
+        .where(Order.moq_campaign_id == campaign.id, Order.status == "confirmed")
+    )).all()
     quantities = []
     for order in orders:
         credited = await _deadline_qualified_credit(session, order, batch.closes_at)
@@ -115,7 +123,7 @@ async def close_batch(
         )
         if pending is not None:
             raise ValueError("Pending payments must be reconciled before batch closure")
-        pending_webhook = await session.scalar(select(WebhookInbox.id).join(Payment, Payment.reference == WebhookInbox.reference).where(Payment.order_id.in_(order_ids), WebhookInbox.status.in_(("pending", "processing", "retry"))).limit(1))
+        pending_webhook = await session.scalar(select(WebhookInbox.id).join(Payment, func.coalesce(Payment.combined_reference,Payment.reference) == WebhookInbox.reference).where(Payment.order_id.in_(order_ids), WebhookInbox.status.in_(("pending", "processing", "retry"))).limit(1))
         if pending_webhook is not None:
             raise ValueError("Pending payment webhook must be reconciled before batch closure")
     eligible: set[UUID] = set()
@@ -321,7 +329,10 @@ async def ship_batch(session: AsyncSession, identifier: UUID, actor_id: UUID, es
         raise ValueError("Only a procured batch can be shipped")
     if estimated_arrival_at is not None and estimated_arrival_at.tzinfo is None:
         raise ValueError("Expected arrival must include a timezone")
+    changed=estimated_arrival_at is not None and estimated_arrival_at!=batch.estimated_arrival_at
     if estimated_arrival_at is not None:
+        if estimated_arrival_at<=batch.closes_at:
+            raise ValueError("Estimated arrival must follow closing")
         batch.estimated_arrival_at = estimated_arrival_at
     orders = (await session.scalars(select(Order).where(Order.batch_id == identifier, Order.status == "procured").order_by(Order.id).with_for_update())).all()
     for order in orders:
@@ -331,6 +342,9 @@ async def ship_batch(session: AsyncSession, identifier: UUID, actor_id: UUID, es
     batch.status = "in_transit"
     batch.shipped_at = datetime.now(UTC)
     batch.version += 1
+    if changed:
+        from app.modules.procurement.planning import schedule_notifications
+        await schedule_notifications(session,batch)
     await record_audit(session, actor_type="user", actor_id=actor_id, action="batches.ship", entity_type="procurement_batches", entity_id=str(identifier), new_values={"status": batch.status, "estimated_arrival_at": batch.estimated_arrival_at.isoformat() if batch.estimated_arrival_at else None})
     await session.commit()
     return batch

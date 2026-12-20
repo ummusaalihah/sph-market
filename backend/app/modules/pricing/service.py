@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from hashlib import sha256
 from uuid import UUID
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.service import record_audit
 from app.modules.offers.models import PurchaseOffer
+from app.modules.offers.service import get_offer
 from app.modules.pricing.models import CurrencySettings, ExchangeRate
 from app.modules.settings.models import BusinessSettings
 
@@ -30,10 +31,19 @@ def calculate_dynamic_price(
 
 
 async def set_manual_rate(
-    session: AsyncSession, currency: str, rate: Decimal, source: str, actor_id: UUID
+    session: AsyncSession,
+    currency: str,
+    rate: Decimal,
+    source: str,
+    actor_id: UUID | None,
+    *,
+    observed_at: datetime | None = None,
+    expected_revision: int | None = None,
+    next_update: datetime | None = None,
 ) -> ExchangeRate:
     if (
         len(currency) != 3
+        or not currency.isascii()
         or not currency.isalpha()
         or currency.upper() == "NGN"
         or not source.strip()
@@ -51,7 +61,12 @@ async def set_manual_rate(
         select(CurrencySettings)
         .where(CurrencySettings.currency_code == currency)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
+    if expected_revision is not None and (
+        (setting.revision if setting else 0) != expected_revision
+    ):
+        raise ValueError("Currency changed during refresh")
     if setting is None:
         setting = CurrencySettings(
             currency_code=currency, update_mode="manual", updated_by=actor_id
@@ -66,29 +81,69 @@ async def set_manual_rate(
             ExchangeRate.is_active.is_(True),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
+    if (
+        previous
+        and observed_at
+        and previous.source_type == "automatic"
+        and observed_at < previous.effective_at
+    ):
+        raise ValueError("Rate observation predates the active rate")
+    config = await session.get(BusinessSettings, 1)
+    now = datetime.now(UTC)
+    scheduled = now + timedelta(minutes=config.rate_refresh_interval_minutes)
+    if next_update and now < next_update <= now + timedelta(hours=26):
+        scheduled = max(scheduled, next_update)
+    if observed_at and observed_at < now - timedelta(
+        minutes=config.rate_max_age_minutes
+    ):
+        raise ValueError("Automatic rate expired during refresh")
+    if (
+        previous
+        and observed_at
+        and setting.update_mode == "automatic"
+        and previous.source_type == "automatic"
+        and previous.source == source
+        and previous.effective_at == observed_at
+        and previous.rate == rate
+    ):
+        setting.next_refresh_at = scheduled
+        setting.last_success_at = now
+        setting.failures = 0
+        setting.last_error = None
+        await session.commit()
+        return previous
     if previous:
         previous.is_active = False
         await session.flush()
-    setting.update_mode = "manual"
+    mode = "automatic" if observed_at else "manual"
+    setting.update_mode = mode
+    setting.revision += 1
+    setting.failures = 0
+    setting.last_error = None
+    setting.next_refresh_at = None
     setting.updated_by = actor_id
     current = ExchangeRate(
         base_currency=currency,
         quote_currency="NGN",
         rate=rate,
         source=source,
-        source_type="manual",
+        source_type=mode,
         is_active=True,
-        effective_at=datetime.now(UTC),
+        effective_at=observed_at or datetime.now(UTC),
         created_by=actor_id,
     )
     session.add(current)
     await session.flush()
-    config = await session.get(BusinessSettings, 1)
+    if observed_at:
+        setting.next_refresh_at = scheduled
+        setting.last_success_at = datetime.now(UTC)
     affected = (
         await session.scalars(
             select(PurchaseOffer)
             .where(
+                PurchaseOffer.deleted_at.is_(None),
                 PurchaseOffer.pricing_mode == "dynamic",
                 PurchaseOffer.supplier_currency == currency,
                 PurchaseOffer.supplier_price.is_not(None),
@@ -109,7 +164,7 @@ async def set_manual_rate(
             action = "pricing.propose"
         await record_audit(
             session,
-            actor_type="user",
+            actor_type="user" if actor_id else "system",
             actor_id=actor_id,
             action=action,
             entity_type="purchase_offers",
@@ -119,9 +174,9 @@ async def set_manual_rate(
         )
     await record_audit(
         session,
-        actor_type="user",
+        actor_type="user" if actor_id else "system",
         actor_id=actor_id,
-        action="exchange_rates.manual",
+        action="exchange_rates." + mode,
         entity_type="exchange_rates",
         entity_id=str(current.id),
         old_values={"rate": str(previous.rate)} if previous else None,
@@ -129,7 +184,8 @@ async def set_manual_rate(
             "rate": str(rate),
             "source": source,
             "base_currency": currency,
-            "update_mode": "manual",
+            "update_mode": mode,
+            "revision": setting.revision,
         },
     )
     await session.commit()
@@ -149,13 +205,10 @@ async def price_snapshot(
         raise ValueError("Business settings missing")
     mode = proposed.get("pricing_mode", offer.pricing_mode)
     shipping = Decimal(str(proposed.get("shipping_fee", offer.shipping_fee)))
-    if (
-        not shipping.is_finite()
-        or shipping < 0
-        or offer.purchase_type == "in_stock"
-        and shipping != 0
-    ):
+    if not shipping.is_finite() or shipping < 0:
         raise ValueError("Invalid shipping fee")
+    if offer.purchase_type == "in_stock" and shipping != 0:
+        raise ValueError("In-stock offers cannot include a separate shipping fee.")
     values = {
         "pricing_mode": mode,
         "shipping_fee": str(shipping),
@@ -217,6 +270,14 @@ async def price_snapshot(
             )
         currency_setting = await session.scalar(currency_query)
         rate = await session.scalar(rate_query)
+        if currency == "NGN":
+            rate = ExchangeRate(
+                rate=Decimal(1), source="NGN unity", source_type="manual"
+            )
+            currency_setting = CurrencySettings(
+                currency_code="NGN", update_mode="manual"
+            )
+            values["buffer_percentage"] = "0"
         if rate is None or currency_setting is None:
             raise ValueError("No active exchange rate")
         if currency_setting.update_mode == "automatic":
@@ -226,7 +287,7 @@ async def price_snapshot(
         price = calculate_dynamic_price(
             supplier_price,
             rate.rate,
-            settings.exchange_rate_buffer_percentage,
+            Decimal(values["buffer_percentage"]),
             expenses,
             markup,
         )
@@ -237,15 +298,23 @@ async def price_snapshot(
                 "supplier_currency": currency,
                 "estimated_expenses": str(expenses),
                 "markup_percentage": str(markup),
-                "exchange_rate_id": str(rate.id),
+                "exchange_rate_id": str(rate.id) if rate.id else None,
                 "exchange_rate": str(rate.rate),
-                "exchange_rate_effective_at": rate.effective_at.isoformat(),
+                "exchange_rate_effective_at": rate.effective_at.isoformat()
+                if rate.effective_at
+                else None,
                 "exchange_rate_mode": currency_setting.update_mode,
                 "exchange_rate_source": rate.source,
             }
         )
     else:
         raise ValueError("Invalid pricing mode")
+    if (
+        not Decimal("0.01")
+        <= Decimal(values["selling_price"])
+        <= Decimal("999999999999.99")
+    ):
+        raise ValueError("Selling price is outside the supported range")
     serialized = json.dumps(
         values, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     )
@@ -255,12 +324,18 @@ async def price_snapshot(
 async def update_offer_price(
     session: AsyncSession, identifier: UUID, proposed: dict, actor_id: UUID
 ) -> PurchaseOffer:
-    offer = await session.scalar(
-        select(PurchaseOffer).where(PurchaseOffer.id == identifier).with_for_update()
-    )
-    if offer is None:
-        raise ValueError("Offer not found")
-    snapshot = await price_snapshot(session, offer, proposed)
+    offer = await get_offer(session, identifier, lock=True)
+    await stage_price(session, offer, proposed, actor_id)
+    await session.commit()
+    return offer
+
+
+async def stage_price(session, offer, proposed, actor_id, *, review=False):
+    identifier = offer.id
+    expected = proposed.get("expected_fingerprint")
+    snapshot = await price_snapshot(session, offer, proposed, lock=True)
+    if expected and expected != snapshot["fingerprint"]:
+        raise ValueError("Pricing inputs changed; recalculate proposal")
     inputs = snapshot["inputs"]
     settings = await session.get(BusinessSettings, 1)
     old = {
@@ -269,7 +344,7 @@ async def update_offer_price(
         if offer.exchange_rate_id
         else None,
     }
-    if settings.price_update_mode == "approval":
+    if review or settings.price_update_mode == "approval":
         offer.pending_price = Decimal(inputs["selling_price"])
         offer.pending_exchange_rate_id = (
             UUID(inputs["exchange_rate_id"]) if inputs["exchange_rate_id"] else None
@@ -289,8 +364,6 @@ async def update_offer_price(
         old_values=old,
         new_values=snapshot,
     )
-    await session.commit()
-    return offer
 
 
 def _publish(offer: PurchaseOffer, inputs: dict):
@@ -314,12 +387,9 @@ def _publish(offer: PurchaseOffer, inputs: dict):
 async def approve_offer_price(
     session: AsyncSession, identifier: UUID, fingerprint: str, actor_id: UUID
 ) -> PurchaseOffer:
-    offer = await session.scalar(
-        select(PurchaseOffer).where(PurchaseOffer.id == identifier).with_for_update()
-    )
+    offer = await get_offer(session, identifier, lock=True)
     if (
-        offer is None
-        or not offer.pending_pricing_snapshot
+        not offer.pending_pricing_snapshot
         or offer.pending_pricing_snapshot["fingerprint"] != fingerprint
     ):
         raise ValueError("Pending proposal changed")
@@ -377,6 +447,8 @@ async def set_currency_mode(
             raise ValueError("Fresh validated automatic rate required")
     old = setting.update_mode
     setting.update_mode = mode
+    setting.revision += 1
+    setting.next_refresh_at = datetime.now(UTC) if mode == "automatic" else None
     setting.updated_by = actor_id
     await record_audit(
         session,
@@ -395,10 +467,8 @@ async def set_currency_mode(
 async def reject_offer_price(
     session: AsyncSession, identifier: UUID, reason: str, actor_id: UUID
 ) -> PurchaseOffer:
-    offer = await session.scalar(
-        select(PurchaseOffer).where(PurchaseOffer.id == identifier).with_for_update()
-    )
-    if offer is None or offer.pending_pricing_snapshot is None or not reason.strip():
+    offer = await get_offer(session, identifier, lock=True)
+    if offer.pending_pricing_snapshot is None or not reason.strip():
         raise ValueError("No pending price or reason")
     previous = offer.pending_pricing_snapshot
     offer.pending_price = None

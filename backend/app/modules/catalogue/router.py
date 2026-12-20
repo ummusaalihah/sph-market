@@ -2,6 +2,7 @@
 import logging
 from datetime import UTC, datetime
 from decimal import Decimal
+from hashlib import sha256
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -15,7 +16,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import String, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -90,15 +91,41 @@ async def change(session, model, values, user, request, action, identifier=None)
 
 @router.get("/categories")
 async def public_categories(session: AsyncSession = Depends(get_db)):
+    counts = (
+        select(Product.category_id, func.count(Product.id).label("total"))
+        .where(Product.is_active.is_(True))
+        .group_by(Product.category_id)
+        .subquery()
+    )
+    cover = (
+        select(ProductImage.image_url)
+        .join(Product, Product.id == ProductImage.product_id)
+        .outerjoin(ProductVariant, ProductVariant.id == ProductImage.variant_id)
+        .where(
+            Product.category_id == Category.id,
+            Product.is_active.is_(True),
+            or_(ProductImage.variant_id.is_(None), ProductVariant.is_active.is_(True)),
+        )
+        .order_by(ProductImage.sort_order, ProductImage.id)
+        .limit(1)
+        .correlate(Category)
+        .scalar_subquery()
+    )
+    rows = await session.execute(
+        select(Category, counts.c.total, cover)
+        .outerjoin(counts, counts.c.category_id == Category.id)
+        .where(Category.is_active.is_(True))
+        .order_by(
+            Category.featured.desc(), Category.sort_order, Category.name, Category.id
+        )
+    )
     return [
-        output(x)
-        for x in (
-            await session.scalars(
-                select(Category)
-                .where(Category.is_active.is_(True))
-                .order_by(Category.name)
-            )
-        ).all()
+        {
+            **output(category),
+            "image_url": category.image_url or image,
+            "product_count": count or 0,
+        }
+        for category, count, image in rows
     ]
 
 
@@ -149,6 +176,7 @@ async def public_products(
     search: str | None = None,
     category: str | None = None,
     purchase_type: Literal["in_stock", "preorder", "moq"] | None = None,
+    qualification_mode: Literal["pooled", "single_buyer"] | None = None,
     availability: Literal["available", "unavailable"] | None = None,
     min_price: Decimal | None = Query(None, ge=0, decimal_places=2),
     max_price: Decimal | None = Query(None, ge=0, decimal_places=2),
@@ -166,14 +194,20 @@ async def public_products(
         raise HTTPException(status_code=422)
     now = datetime.now(UTC)
     eligible = or_(
-        and_(PurchaseOffer.purchase_type == "in_stock", ProductVariant.stock_quantity > 0),
+        and_(
+            PurchaseOffer.purchase_type == "in_stock",
+            ProductVariant.stock_quantity >= PurchaseOffer.min_order_quantity,
+        ),
         and_(
             PurchaseOffer.purchase_type.in_(("preorder", "moq")),
             ProcurementBatch.status == "open",
             ProcurementBatch.closes_at > now,
             or_(
                 PurchaseOffer.purchase_type == "preorder",
-                and_(MoqCampaign.status == "open", MoqCampaign.batch_id == ProcurementBatch.id),
+                and_(
+                    MoqCampaign.status == "open",
+                    MoqCampaign.batch_id == ProcurementBatch.id,
+                ),
             ),
         ),
     )
@@ -189,6 +223,24 @@ async def public_products(
             PurchaseOffer.is_active.is_(True),
             PurchaseOffer.selling_price > 0,
             eligible,
+            *(
+                [
+                    MoqCampaign.qualification_mode == qualification_mode,
+                    PurchaseOffer.purchase_type == "moq",
+                ]
+                if qualification_mode
+                else []
+            ),
+            *(
+                [PurchaseOffer.selling_price >= min_price]
+                if min_price is not None
+                else []
+            ),
+            *(
+                [PurchaseOffer.selling_price <= max_price]
+                if max_price is not None
+                else []
+            ),
             *([PurchaseOffer.purchase_type == purchase_type] if purchase_type else []),
         )
         .correlate(Product)
@@ -207,12 +259,14 @@ async def public_products(
         )
     if availability == "unavailable":
         query = query.where(cheapest.is_(None))
-    elif availability == "available" or purchase_type or min_price is not None or max_price is not None:
+    elif (
+        availability == "available"
+        or purchase_type
+        or qualification_mode
+        or min_price is not None
+        or max_price is not None
+    ):
         query = query.where(cheapest.is_not(None))
-    if min_price is not None:
-        query = query.where(cheapest >= min_price)
-    if max_price is not None:
-        query = query.where(cheapest <= max_price)
     total = await session.scalar(select(func.count()).select_from(query.subquery()))
     ordering = (
         (cheapest.asc().nulls_last(), Product.id)
@@ -222,11 +276,7 @@ async def public_products(
         else (Product.created_at.desc(), Product.id)
     )
     items = (
-        await session.scalars(
-            query.order_by(*ordering)
-            .limit(limit)
-            .offset(offset)
-        )
+        await session.scalars(query.order_by(*ordering).limit(limit).offset(offset))
     ).all()
     return {
         "items": [public_output(x) for x in items],
@@ -269,26 +319,89 @@ async def public_product(slug: str, session: AsyncSession = Depends(get_db)):
     )
     eligible_offers = [offer for offer in offers if await eligible(session, offer)]
     batch_ids = {offer.batch_id for offer in eligible_offers if offer.batch_id}
-    campaign_ids = {offer.moq_campaign_id for offer in eligible_offers if offer.moq_campaign_id}
-    batches = {row.id: row for row in (await session.scalars(select(ProcurementBatch).where(ProcurementBatch.id.in_(batch_ids)))).all()} if batch_ids else {}
-    campaigns = {row.id: row for row in (await session.scalars(select(MoqCampaign).where(MoqCampaign.id.in_(campaign_ids)))).all()} if campaign_ids else {}
+    campaign_ids = {
+        offer.moq_campaign_id for offer in eligible_offers if offer.moq_campaign_id
+    }
+    batches = (
+        {
+            row.id: row
+            for row in (
+                await session.scalars(
+                    select(ProcurementBatch).where(ProcurementBatch.id.in_(batch_ids))
+                )
+            ).all()
+        }
+        if batch_ids
+        else {}
+    )
+    campaigns = (
+        {
+            row.id: row
+            for row in (
+                await session.scalars(
+                    select(MoqCampaign).where(MoqCampaign.id.in_(campaign_ids))
+                )
+            ).all()
+        }
+        if campaign_ids
+        else {}
+    )
+    from app.modules.procurement.service import campaign_progress
+
+    progress = {}
+    for key, campaign in campaigns.items():
+        snapshot = await campaign_progress(session, campaign)
+        progress[key] = {"threshold_met": snapshot["threshold_met"]}
+        if campaign.qualification_mode == "pooled":
+            progress[key]["qualified_quantity"] = snapshot["qualified_quantity"]
+    stock = {v.id: min(10000, v.stock_quantity) for v in product.variants}
+    from app.modules.settings.models import BusinessSettings
+
+    settings = await session.get(BusinessSettings, 1)
     return {
         **public_output(product),
         "variants": [output(v) for v in product.variants if v.is_active],
         "images": [
             output(i)
-            for i in product.images
+            for i in sorted(product.images, key=lambda row: (row.sort_order, row.id))
             if i.variant_id is None
             or any(v.id == i.variant_id and v.is_active for v in product.variants)
         ],
         "offers": [
             {
                 **offer_output(offer),
-                "closes_at": batches[offer.batch_id].closes_at if offer.batch_id in batches else None,
-                "estimated_arrival_at": batches[offer.batch_id].estimated_arrival_at if offer.batch_id in batches else None,
-                "shipping_method": batches[offer.batch_id].shipping_method if offer.batch_id in batches else None,
-                "moq_min_quantity": campaigns[offer.moq_campaign_id].min_quantity if offer.moq_campaign_id in campaigns else None,
-                "moq_qualification_mode": campaigns[offer.moq_campaign_id].qualification_mode if offer.moq_campaign_id in campaigns else None,
+                "group_key": "in_stock"
+                if offer.purchase_type == "in_stock"
+                else f"moq:{offer.moq_campaign_id}"
+                if offer.purchase_type == "moq"
+                else f"preorder:{offer.batch_id}",
+                "deposit_percentage": "100.00"
+                if offer.purchase_type == "in_stock"
+                else str(settings.preorder_deposit_percentage)
+                if settings
+                else None,
+                "max_order_quantity": stock[offer.variant_id]
+                if offer.purchase_type == "in_stock"
+                else 10000,
+                "progress": progress.get(offer.moq_campaign_id),
+                "batch_name": batches[offer.batch_id].name if offer.batch_id in batches else None,
+                "closes_at": batches[offer.batch_id].closes_at
+                if offer.batch_id in batches
+                else None,
+                "estimated_arrival_at": batches[offer.batch_id].estimated_arrival_at
+                if offer.batch_id in batches
+                else None,
+                "shipping_method": batches[offer.batch_id].shipping_method
+                if offer.batch_id in batches
+                else None,
+                "moq_min_quantity": campaigns[offer.moq_campaign_id].min_quantity
+                if offer.moq_campaign_id in campaigns
+                else None,
+                "moq_qualification_mode": campaigns[
+                    offer.moq_campaign_id
+                ].qualification_mode
+                if offer.moq_campaign_id in campaigns
+                else None,
             }
             for offer in eligible_offers
         ],
@@ -298,6 +411,10 @@ async def public_product(slug: str, session: AsyncSession = Depends(get_db)):
 @router.get("/admin/products")
 async def admin_products(
     search: str | None = None,
+    category_id: UUID | None = None,
+    publication: Literal["published", "draft", "inactive"] | None = None,
+    purchase_option: Literal["in_stock", "preorder", "pooled", "single_buyer"]
+    | None = None,
     limit: int = 20,
     offset: int = 0,
     session: AsyncSession = Depends(get_db),
@@ -307,39 +424,128 @@ async def admin_products(
 
     if limit < 1 or limit > 100 or offset < 0:
         raise HTTPException(status_code=422)
-    query = select(Product)
+    from app.modules.audit.models import AuditLog
+    from app.modules.offers.models import PurchaseOffer
+    from app.modules.offers.service import terms_available
+    from app.modules.procurement.models import MoqCampaign, ProcurementBatch
+
+    deactivated = (
+        select(AuditLog.id)
+        .where(
+            AuditLog.entity_type == "products",
+            AuditLog.entity_id == cast(Product.id, String),
+            AuditLog.action == "products.deactivate",
+        )
+        .exists()
+    )
+    state = case(
+        (Product.is_active, "published"), (deactivated, "inactive"), else_="draft"
+    )
+    query = select(Product, state.label("publication"))
     if search:
         query = query.where(
-            Product.name.ilike(
-                f"%{search.replace('%', r'\%').replace('_', r'\_')}%", escape="\\"
+            or_(
+                Product.name.icontains(search, autoescape=True),
+                Product.variants.any(
+                    ProductVariant.sku.icontains(search, autoescape=True)
+                ),
             )
         )
-    products = (
-        await session.scalars(
+    if category_id:
+        query = query.where(Product.category_id == category_id)
+    if publication:
+        query = query.where(state == publication)
+    if purchase_option:
+        option = (
+            MoqCampaign.qualification_mode == purchase_option
+            if purchase_option in ("pooled", "single_buyer")
+            else PurchaseOffer.purchase_type == purchase_option
+        )
+        query = query.where(
+            select(ProductVariant.id)
+            .join(PurchaseOffer, PurchaseOffer.variant_id == ProductVariant.id)
+            .outerjoin(MoqCampaign, MoqCampaign.id == PurchaseOffer.moq_campaign_id)
+            .where(ProductVariant.product_id == Product.id, PurchaseOffer.deleted_at.is_(None), option)
+            .exists()
+        )
+    rows = (
+        await session.execute(
             query.order_by(Product.created_at.desc(), Product.id)
             .limit(limit)
             .offset(offset)
         )
     ).all()
-    product_ids = [product.id for product in products]
+    product_ids = [product.id for product, _ in rows]
+    options = {}
+    available = set()
     images = {}
     variants = {}
     offer_types = {}
     prices = {}
     if product_ids:
-        for image in (await session.scalars(select(ProductImage).where(ProductImage.product_id.in_(product_ids)).order_by(ProductImage.product_id, ProductImage.sort_order, ProductImage.id))).all():
+        for image in (
+            await session.scalars(
+                select(ProductImage)
+                .where(ProductImage.product_id.in_(product_ids))
+                .order_by(
+                    ProductImage.product_id, ProductImage.sort_order, ProductImage.id
+                )
+            )
+        ).all():
             images.setdefault(image.product_id, image.image_url)
-        variants = dict((await session.execute(select(ProductVariant.product_id, func.count(ProductVariant.id)).where(ProductVariant.product_id.in_(product_ids)).group_by(ProductVariant.product_id))).all())
-        from app.modules.offers.models import PurchaseOffer
-
-        offer_rows = (await session.execute(select(ProductVariant.product_id, PurchaseOffer.purchase_type, PurchaseOffer.selling_price).join(PurchaseOffer, PurchaseOffer.variant_id == ProductVariant.id).where(ProductVariant.product_id.in_(product_ids), PurchaseOffer.is_active.is_(True)))).all()
-        for product_id, purchase_type, price in offer_rows:
-            offer_types.setdefault(product_id, set()).add(purchase_type)
-            prices.setdefault(product_id, []).append(price)
+        variants = dict(
+            (
+                await session.execute(
+                    select(ProductVariant.product_id, func.count(ProductVariant.id))
+                    .where(ProductVariant.product_id.in_(product_ids))
+                    .group_by(ProductVariant.product_id)
+                )
+            ).all()
+        )
+        offer_rows = (
+            await session.execute(
+                select(ProductVariant, PurchaseOffer, ProcurementBatch, MoqCampaign)
+                .join_from(
+                    ProductVariant,
+                    PurchaseOffer,
+                    PurchaseOffer.variant_id == ProductVariant.id,
+                )
+                .outerjoin(
+                    ProcurementBatch, ProcurementBatch.id == PurchaseOffer.batch_id
+                )
+                .outerjoin(MoqCampaign, MoqCampaign.id == PurchaseOffer.moq_campaign_id)
+                .where(ProductVariant.product_id.in_(product_ids), PurchaseOffer.deleted_at.is_(None))
+            )
+        ).all()
+        for variant, offer, batch, campaign in offer_rows:
+            product_id = variant.product_id
+            options.setdefault(product_id, set()).add(
+                campaign.qualification_mode if campaign else offer.purchase_type
+            )
+            if offer.is_active:
+                offer_types.setdefault(product_id, set()).add(offer.purchase_type)
+            if offer.selling_price > 0:
+                prices.setdefault(product_id, []).append(offer.selling_price)
+            if offer.is_active and terms_available(offer, variant, batch, campaign):
+                available.add(product_id)
     return {
         "items": [
-            {**output(product), "thumbnail_url": images.get(product.id), "variant_count": variants.get(product.id, 0), "offer_types": sorted(offer_types.get(product.id, set())), "price_min": f"{min(prices[product.id]):.2f}" if product.id in prices else None, "price_max": f"{max(prices[product.id]):.2f}" if product.id in prices else None}
-            for product in products
+            {
+                **output(product),
+                "publication": publication_state,
+                "available": product.is_active and product.id in available,
+                "purchase_options": sorted(options.get(product.id, set())),
+                "thumbnail_url": images.get(product.id),
+                "variant_count": variants.get(product.id, 0),
+                "offer_types": sorted(offer_types.get(product.id, set())),
+                "price_min": f"{min(prices[product.id]):.2f}"
+                if product.id in prices
+                else None,
+                "price_max": f"{max(prices[product.id]):.2f}"
+                if product.id in prices
+                else None,
+            }
+            for product, publication_state in rows
         ],
         "total": await session.scalar(
             select(func.count()).select_from(query.subquery())
@@ -373,7 +579,17 @@ async def admin_product(
     return {
         **output(product),
         "images": [output(image) for image in images],
-        "variants": [output(variant) for variant in variants],
+        "variants": [
+            {
+                **output(variant),
+                **(
+                    {"stock_quantity": variant.stock_quantity}
+                    if any(p.code == "inventory.read" for p in user.role.permissions)
+                    else {}
+                ),
+            }
+            for variant in variants
+        ],
     }
 
 
@@ -428,18 +644,34 @@ async def publication_readiness(session: AsyncSession, product: Product) -> dict
             .join(ProductVariant, PurchaseOffer.variant_id == ProductVariant.id)
             .where(
                 ProductVariant.product_id == product.id,
+                PurchaseOffer.deleted_at.is_(None),
                 ProductVariant.is_active.is_(True),
-                PurchaseOffer.is_active.is_(True),
             )
         )
     ).all()
     eligible_count = 0
     for offer in offers:
-        if await eligible(session, offer):
+        if offer.is_active and await eligible(session, offer):
             eligible_count += 1
     if not eligible_count:
-        issues.append("Publication requires an eligible active offer")
-    return {"ready": not issues, "issues": issues, "eligible_offer_count": eligible_count}
+        if not offers:
+            issues.append("Add a purchase option to an active variant.")
+        elif not any(o.selling_price > 0 for o in offers):
+            issues.append("Set and approve a selling price.")
+        elif not any(o.is_active for o in offers):
+            issues.append(
+                "Activate a priced offer after checking stock or procurement dates."
+            )
+        else:
+            issues.append("Publication requires an eligible active offer")
+    return {
+        "ready": not issues,
+        "issues": issues,
+        "eligible_offer_count": eligible_count,
+        "offer_count": len(offers),
+        "priced_count": sum(o.selling_price > 0 for o in offers),
+        "pending_count": sum(o.pending_price is not None for o in offers),
+    }
 
 
 @router.get("/admin/products/{identifier}/readiness")
@@ -448,7 +680,12 @@ async def product_readiness(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("products.read")),
 ):
-    return await publication_readiness(session, await get_required(session, Product, identifier))
+    result = await publication_readiness(
+        session, await get_required(session, Product, identifier)
+    )
+    if user.role.name != "owner":
+        result.pop("pending_count")
+    return result
 
 
 @router.patch("/admin/products/{identifier}/status")
@@ -554,6 +791,7 @@ async def upload_image(
     identifier: UUID,
     request: Request,
     file: UploadFile = File(...),
+    upload_id: UUID | None = Form(default=None),
     alt_text: str | None = Form(default=None, max_length=255),
     sort_order: int = Form(default=0, ge=0),
     variant_id: UUID | None = Form(default=None),
@@ -574,11 +812,28 @@ async def upload_image(
     except ValueError as exc:
         status = 413 if len(data) > MAX_IMAGE_BYTES else 422
         raise HTTPException(status_code=status, detail=str(exc)) from exc
+    prefix = f"products/{identifier}/"
+    if upload_id:
+        prefix += f"{sha256(data).hexdigest()}-"
+        previous = await session.get(ProductImage, upload_id)
+        if previous:
+            if previous.product_id != identifier or not previous.storage_key.startswith(
+                prefix
+            ):
+                raise ConflictError(
+                    "Upload identifier already used for a different image."
+                )
+            return output(previous)
+        await session.rollback()
     try:
-        store = getattr(request.app.state, "image_store", None) or R2ImageStore(request.app.state.settings)
+        store = getattr(request.app.state, "image_store", None) or R2ImageStore(
+            request.app.state.settings
+        )
     except ValueError as exc:
-        raise HTTPException(status_code=503, detail="Product image storage is unavailable") from exc
-    key = f"products/{identifier}/{uuid4().hex}.{extension}"
+        raise HTTPException(
+            status_code=503, detail="Product image storage is unavailable"
+        ) from exc
+    key = f"{prefix}{uuid4().hex}.{extension}"
     try:
         await store.put(key, data, file.content_type)
     except Exception as exc:
@@ -589,6 +844,7 @@ async def upload_image(
             session,
             identifier,
             {
+                **({"id": upload_id} if upload_id else {}),
                 "image_url": store.public_url(key),
                 "storage_key": key,
                 "alt_text": alt_text,
@@ -599,8 +855,15 @@ async def upload_image(
             request_id=request.state.request_id,
         )
     except Exception:
+        # A lost commit acknowledgement does not prove the insert failed.
         try:
-            await store.delete(key)
+            await session.rollback()
+            persisted = await session.scalar(
+                select(ProductImage.id).where(ProductImage.storage_key == key)
+            )
+            await session.rollback()
+            if persisted is None:
+                await store.delete(key)
         except Exception:  # noqa: BLE001 - preserve the database failure
             logger.error("Orphaned R2 product image could not be removed")
         raise
@@ -616,14 +879,32 @@ async def reorder_images(
     user: User = Depends(staff_permission("product_images.manage")),
 ):
     await get_required(session, Product, identifier)
-    images = (await session.scalars(select(ProductImage).where(ProductImage.product_id == identifier).with_for_update())).all()
+    images = (
+        await session.scalars(
+            select(ProductImage)
+            .where(ProductImage.product_id == identifier)
+            .with_for_update()
+        )
+    ).all()
     by_id = {image.id: image for image in images}
     if len(payload.image_ids) != len(images) or set(payload.image_ids) != set(by_id):
         raise ConflictError("Image list changed; refresh and reorder again")
     previous = {str(image.id): image.sort_order for image in images}
     for index, image_id in enumerate(payload.image_ids):
         by_id[image_id].sort_order = index
-    await record_audit(session, actor_type="user", actor_id=user.id, action="images.reorder", entity_type="product_images", entity_id=str(identifier), old_values=previous, new_values={str(image_id): index for index, image_id in enumerate(payload.image_ids)}, request_id=request.state.request_id)
+    await record_audit(
+        session,
+        actor_type="user",
+        actor_id=user.id,
+        action="images.reorder",
+        entity_type="product_images",
+        entity_id=str(identifier),
+        old_values=previous,
+        new_values={
+            str(image_id): index for index, image_id in enumerate(payload.image_ids)
+        },
+        request_id=request.state.request_id,
+    )
     await session.commit()
     return [output(by_id[image_id]) for image_id in payload.image_ids]
 
@@ -662,8 +943,32 @@ async def remove_image(
     )
     if key.startswith("products/"):
         try:
-            store = getattr(request.app.state, "image_store", None) or R2ImageStore(request.app.state.settings)
-            if store.public_url(key) == image_url:
+            store = getattr(request.app.state, "image_store", None) or R2ImageStore(
+                request.app.state.settings
+            )
+            referenced = await session.scalar(
+                select(ProductImage.id)
+                .where(
+                    or_(
+                        ProductImage.storage_key == key,
+                        ProductImage.image_url == image_url,
+                    )
+                )
+                .limit(1)
+            )
+            if referenced is None:
+                from app.modules.payments.models import Payment
+
+                referenced = await session.scalar(
+                    select(Payment.id)
+                    .where(
+                        Payment.receipt_pdf.is_(None),
+                        Payment.receipt_snapshot.contains({"items": [{"keys": [key]}]}),
+                    )
+                    .limit(1)
+                )
+            await session.rollback()
+            if referenced is None and store.public_url(key) == image_url:
                 await store.delete(key)
         except Exception:  # noqa: BLE001 - the reference is already removed
             logger.error("Unreferenced R2 product image could not be removed")

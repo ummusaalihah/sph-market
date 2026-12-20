@@ -1,6 +1,9 @@
 import json
 import logging
+import re
+import traceback
 from datetime import UTC, datetime
+from pathlib import Path
 
 
 class JsonFormatter(logging.Formatter):
@@ -18,6 +21,9 @@ class JsonFormatter(logging.Formatter):
             "status_code",
             "duration_ms",
             "error_code",
+            "exception_class",
+            "sqlstate",
+            "frames",
         ):
             value = getattr(record, field, None)
             if value is not None:
@@ -35,3 +41,21 @@ def configure_logging() -> None:
         root.addHandler(handler)
     if root.level > logging.INFO:
         root.setLevel(logging.INFO)
+
+
+def unexpected_context(request_id, exc):
+    # Never format the exception message, SQL parameters, source or locals.
+    frames = traceback.extract_tb(exc.__traceback__)
+    relevant = [frame for frame in frames[:-12] if "/app/" in frame.filename][-8:]
+    sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+    context = {
+        "request_id": request_id,
+        "exception_class": type(exc).__name__,
+        "frames": [
+            f"{Path(frame.filename).name}:{frame.lineno} {frame.name}"
+            for frame in relevant + frames[-12:]
+        ],
+    }
+    if isinstance(sqlstate, str) and re.fullmatch(r"[A-Z0-9]{5}", sqlstate):
+        context["sqlstate"] = sqlstate
+    return context

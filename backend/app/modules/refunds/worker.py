@@ -47,7 +47,7 @@ async def process_refund_work(session: AsyncSession, provider: PaymentProvider) 
     transaction.reconcile_attempts += 1
     attempts = transaction.reconcile_attempts
     payment = await session.get(Payment, transaction.payment_id)
-    payment_reference = payment.reference
+    payment_reference = payment.provider_reference
     await session.commit()
     try:
         if initiate:

@@ -25,6 +25,8 @@ def customer_output(customer: Customer) -> dict:
         "phone_number": customer.phone_number,
         "email": customer.email,
         "phone_verified_at": customer.phone_verified_at,
+        "whatsapp_verified_at": customer.whatsapp_verified_at,
+        "whatsapp_subscribed": customer.whatsapp_consent_at is not None,
         "created_at": customer.created_at,
         "updated_at": customer.updated_at,
     }
@@ -102,12 +104,18 @@ async def customer_orders(
 ):
     if await session.get(Customer, identifier) is None:
         raise ResourceNotFoundError()
-    query = select(Order).where(Order.customer_id == identifier)
+    query = select(
+        Order.id,
+        Order.reference,
+        Order.status,
+        Order.total_amount,
+        Order.created_at,
+    ).where(Order.customer_id == identifier)
     if status:
         query = query.where(Order.status == status)
     total = await session.scalar(select(func.count()).select_from(query.subquery()))
     rows = (
-        await session.scalars(
+        await session.execute(
             query.order_by(Order.created_at.desc(), Order.id)
             .limit(limit)
             .offset(offset)

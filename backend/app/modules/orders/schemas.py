@@ -18,7 +18,15 @@ class QuoteRequest(BaseModel):
     fulfilment_method: Literal["pickup", "delivery"]
 
 
+class Acceptance(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    agreed: bool
+    terms: str = Field(min_length=64, max_length=64)
+    refunds: str = Field(min_length=64, max_length=64)
+
+
 class OrderRequest(BaseModel):
+    acceptance: Acceptance | None = None
     model_config = ConfigDict(extra="forbid")
     quote_token: str = Field(min_length=20, max_length=100000)
     selected_groups: list[str] = Field(min_length=1, max_length=100)

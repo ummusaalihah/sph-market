@@ -1,3 +1,4 @@
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -7,19 +8,54 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class CategoryCreate(Input):
+class CategoryFields(Input):
+    image_url: str | None = Field(None, pattern=r"^https://[^\s]+$", max_length=2048)
+    parent_id: UUID | None = None
+    featured: bool = False
+    sort_order: int = Field(0, ge=0, le=1000000)
+    seo_title: str | None = Field(None, max_length=150)
+    seo_description: str | None = Field(None, max_length=320)
+
+    @field_validator("image_url")
+    @classmethod
+    def public_image(cls, value):
+        if value:
+            parsed = urlsplit(value)
+            if (
+                not parsed.hostname
+                or parsed.username
+                or parsed.password
+                or parsed.query
+                or parsed.fragment
+                or "\\" in value
+            ):
+                raise ValueError(
+                    "Use a public HTTPS image without credentials or query parameters"
+                )
+        return value
+
+
+class CategoryCreate(CategoryFields):
+    is_active: bool = True
     name: str = Field(min_length=1, max_length=100)
     slug: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=120)
     description: str | None = None
 
 
-class CategoryPatch(Input):
+class CategoryPatch(CategoryFields):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     slug: str | None = Field(
         default=None, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=120
     )
     description: str | None = None
     is_active: bool | None = None
+
+    @field_validator("name", "slug", "is_active")
+    @classmethod
+    def required_if_present(cls, value):
+        if value is None:
+            raise ValueError("This field cannot be empty")
+        return value
 
 
 class ProductCreate(Input):
@@ -87,6 +123,7 @@ class ImageCreate(Input):
 
 
 class ImagePatch(Input):
+    variant_id: UUID | None = None
     alt_text: str | None = Field(default=None, max_length=255)
     sort_order: int | None = Field(default=None, ge=0)
 

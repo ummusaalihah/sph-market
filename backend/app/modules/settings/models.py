@@ -43,6 +43,15 @@ class BusinessSettings(Base):
         ),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    whatsapp_number: Mapped[str] = mapped_column(
+        String(16), server_default="+2347047910399"
+    )
+    whatsapp_bot_number: Mapped[str] = mapped_column(
+        String(16), server_default="+2347047910399"
+    )
+    support_email: Mapped[str] = mapped_column(
+        String(254), server_default="support@sphmarket.com"
+    )
     price_update_mode: Mapped[str] = mapped_column(String(20))
     default_markup_percentage: Mapped[Decimal] = mapped_column(Numeric(7, 2))
     exchange_rate_buffer_percentage: Mapped[Decimal] = mapped_column(Numeric(7, 2))

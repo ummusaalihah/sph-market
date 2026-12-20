@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ResourceNotFoundError
@@ -26,6 +26,8 @@ from app.modules.orders.service import (
     money,
     track_order,
 )
+from app.modules.orders.worklist import order_set, worklist
+from app.modules.settings.service import get_settings
 
 router = APIRouter(tags=["orders"])
 
@@ -96,7 +98,12 @@ async def quote(
 async def checkout_orders(
     payload: OrderRequest, request: Request, session: AsyncSession = Depends(get_db)
 ):
-    return await create_orders(session, payload, request.app.state.settings.jwt_secret)
+    return await create_orders(
+        session,
+        payload,
+        request.app.state.settings.jwt_secret,
+        checkout_config=request.app.state.settings,
+    )
 
 
 @router.post("/orders/track")
@@ -125,59 +132,15 @@ async def assisted_order(
 
 @router.get("/admin/orders")
 async def list_orders(
-    search: str | None = None,
-    status: str | None = None,
-    batch_id: UUID | None = None,
+    orders=Depends(order_set),
+    queue: str | None = None,
+    group_by: str | None = None,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("orders.read")),
 ):
-    query = select(Order)
-    if search:
-        term = f"%{search.strip()}%"
-        query = query.where(
-            or_(
-                Order.reference.ilike(term),
-                Order.customer_name.ilike(term),
-                Order.customer_phone.ilike(term),
-            )
-        )
-    if status:
-        query = query.where(Order.status == status)
-    if batch_id:
-        query = query.where(Order.batch_id == batch_id)
-    total = await session.scalar(select(func.count()).select_from(query.subquery()))
-    rows = (
-        await session.scalars(
-            query.order_by(Order.created_at.desc(), Order.id)
-            .limit(limit)
-            .offset(offset)
-        )
-    ).all()
-    from app.modules.payments.service import credited_amount, outstanding_balance
-
-    credits = {row.id: await credited_amount(session, row.id) for row in rows}
-    return {
-        "items": [
-            {
-                "id": row.id,
-                "reference": row.reference,
-                "status": row.status,
-                "purchase_type": row.purchase_type,
-                "total_amount": money(row.total_amount),
-                "currency": row.currency,
-                "paid_amount": money(credits[row.id]),
-                "outstanding_balance": money(outstanding_balance(row.total_amount, credits[row.id])),
-                "customer_name": row.customer_name,
-                "created_at": row.created_at,
-            }
-            for row in rows
-        ],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
+    return await worklist(session, orders, queue, limit, offset, group_by)
 
 
 @router.get("/admin/orders/{identifier}")
@@ -186,7 +149,11 @@ async def get_order(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(staff_permission("orders.read")),
 ):
-    order = await session.get(Order, identifier)
+    order = await session.scalar(
+        select(Order)
+        .where(Order.id == identifier)
+        .execution_options(populate_existing=True)
+    )
     if order is None:
         raise ResourceNotFoundError()
     items = (
@@ -235,20 +202,49 @@ async def get_order(
 
 
 @router.post("/admin/orders/{identifier}/cancel")
-async def cancel(identifier: UUID, payload: CancelRequest, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("orders.update"))):
-    can_cancel_paid = user.role.name == "owner" and any(permission.code == "orders.cancel.paid" for permission in user.role.permissions)
-    order = await cancel_order(session, identifier, payload.reason, payload.initiator, user.id, is_owner=can_cancel_paid, expected_version=payload.expected_version)
-    return {"id": order.id, "status": order.status, "cancellation_reason": order.cancellation_reason, "cancellation_initiator": order.cancellation_initiator, "cancelled_at": order.cancelled_at}
+async def cancel(
+    identifier: UUID,
+    payload: CancelRequest,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(staff_permission("orders.update")),
+):
+    can_cancel_paid = user.role.name == "owner" and any(
+        permission.code == "orders.cancel.paid" for permission in user.role.permissions
+    )
+    order = await cancel_order(
+        session,
+        identifier,
+        payload.reason,
+        payload.initiator,
+        user.id,
+        is_owner=can_cancel_paid,
+        expected_version=payload.expected_version,
+    )
+    return {
+        "id": order.id,
+        "status": order.status,
+        "cancellation_reason": order.cancellation_reason,
+        "cancellation_initiator": order.cancellation_initiator,
+        "cancelled_at": order.cancelled_at,
+    }
 
 
 @router.post("/admin/orders/bulk-status")
-async def bulk_status(payload: BulkStatus, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("orders.fulfil"))):
+async def bulk_status(
+    payload: BulkStatus,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(staff_permission("orders.fulfil")),
+):
     results = []
     for item in payload.items:
         try:
-            operation = mark_order_ready if payload.target_status == "ready" else complete_order
+            operation = (
+                mark_order_ready if payload.target_status == "ready" else complete_order
+            )
             order = await operation(session, item.id, user.id, item.expected_version)
-            results.append({"id": item.id, "status": order.status, "version": order.version})
+            results.append(
+                {"id": item.id, "status": order.status, "version": order.version}
+            )
         except ValueError as exc:
             await session.rollback()
             results.append({"id": item.id, "error": str(exc)})
@@ -256,27 +252,77 @@ async def bulk_status(payload: BulkStatus, session: AsyncSession = Depends(get_d
 
 
 @router.patch("/admin/orders/{identifier}/fulfilment")
-async def change_fulfilment_route(identifier: UUID, payload: FulfilmentMethodRequest, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("orders.update"))):
+async def change_fulfilment_route(
+    identifier: UUID,
+    payload: FulfilmentMethodRequest,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(staff_permission("orders.update")),
+):
     try:
-        order = await change_fulfilment_method(session, identifier, payload.fulfilment_method, user.id, payload.expected_version)
-        return {"id": order.id, "fulfilment_method": order.fulfilment_method, "version": order.version}
+        order = await change_fulfilment_method(
+            session,
+            identifier,
+            payload.fulfilment_method,
+            user.id,
+            payload.expected_version,
+        )
+        return {
+            "id": order.id,
+            "fulfilment_method": order.fulfilment_method,
+            "version": order.version,
+        }
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/admin/orders/{identifier}/ready")
-async def ready_order_route(identifier: UUID, payload: VersionRequest | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("orders.fulfil"))):
+async def ready_order_route(
+    identifier: UUID,
+    payload: VersionRequest | None = None,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(staff_permission("orders.fulfil")),
+):
     try:
-        order = await mark_order_ready(session, identifier, user.id, payload.expected_version if payload else None)
+        order = await mark_order_ready(
+            session, identifier, user.id, payload.expected_version if payload else None
+        )
         return {"id": order.id, "status": order.status, "version": order.version}
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/admin/orders/{identifier}/complete")
-async def complete_order_route(identifier: UUID, payload: VersionRequest | None = None, session: AsyncSession = Depends(get_db), user: User = Depends(staff_permission("orders.fulfil"))):
+async def complete_order_route(
+    identifier: UUID,
+    payload: VersionRequest | None = None,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(staff_permission("orders.fulfil")),
+):
     try:
-        order = await complete_order(session, identifier, user.id, payload.expected_version if payload else None)
+        order = await complete_order(
+            session, identifier, user.id, payload.expected_version if payload else None
+        )
         return {"id": order.id, "status": order.status, "version": order.version}
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/store/config")
+async def store_configuration(request: Request, session: AsyncSession = Depends(get_db)):
+    from app.modules.orders.store_config import PALETTES, documents
+
+    config = request.app.state.settings
+    docs = documents(config)
+    enabled = config.app_env != "production" or docs["terms"]["published"]
+    if not enabled:
+        for doc in docs.values():
+            doc["sections"] = []
+    business = await get_settings(session)
+    return {
+        "whatsapp_number": business.whatsapp_number.removeprefix("+"),
+        "whatsapp_bot_number": business.whatsapp_bot_number.removeprefix("+") or None,
+        "support_email": business.support_email,
+        "palette": PALETTES[config.storefront_palette],
+        "documents": docs,
+        "checkout_enabled": enabled,
+    }
