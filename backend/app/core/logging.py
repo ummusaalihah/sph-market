@@ -24,6 +24,11 @@ class JsonFormatter(logging.Formatter):
             "exception_class",
             "sqlstate",
             "frames",
+            "mode",
+            "enabled",
+            "operation",
+            "processed",
+            "consecutive_failures",
         ):
             value = getattr(record, field, None)
             if value is not None:
@@ -32,6 +37,8 @@ class JsonFormatter(logging.Formatter):
 
 
 def configure_logging() -> None:
+    # Provider URLs may contain payment references or private query strings.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     handler = logging.StreamHandler()
     handler.setFormatter(JsonFormatter())
     root = logging.getLogger()

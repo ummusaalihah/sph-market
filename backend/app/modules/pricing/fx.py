@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy import or_, select, update
 
 from app.core.config import Settings, settings
+from app.core.logging import unexpected_context
 from app.modules.pricing.models import CurrencySettings
 from app.modules.pricing.service import set_manual_rate
 from app.modules.settings.models import BusinessSettings
@@ -236,6 +237,7 @@ async def scheduled_refresh(session, provider):
         return 0
     try:
         await refresh(session, provider, code, schedule=True)
-    except ValueError:
+    except ValueError as exc:
+        session.info["worker_error"] = unexpected_context(None, exc.__cause__ or exc)
         await session.rollback()
     return 1

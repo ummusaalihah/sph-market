@@ -5,6 +5,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ProviderUnavailableError
+from app.core.logging import unexpected_context
 from app.modules.audit.service import record_audit
 from app.modules.orders.models import Order
 from app.modules.payments.models import Payment, WebhookInbox
@@ -124,9 +125,11 @@ async def process_webhook_work(session: AsyncSession, provider: PaymentProvider)
         if transaction_id is None:
             await _finish(session, identifier, "review", "unknown_refund_reference")
             return 1
+        await session.commit()  # Release the lookup connection before verification.
         try:
             proof = await provider.verify_refund(reference)
-        except ProviderUnavailableError:
+        except ProviderUnavailableError as exc:
+            session.info["worker_error"] = unexpected_context(None, exc)
             await _finish(session, identifier, "retry", "provider_unavailable")
             return 1
         if proof.status == "unknown":
@@ -145,7 +148,8 @@ async def process_webhook_work(session: AsyncSession, provider: PaymentProvider)
         return 1
     try:
         proof = await provider.verify(reference)
-    except ProviderUnavailableError:
+    except ProviderUnavailableError as exc:
+        session.info["worker_error"] = unexpected_context(None, exc)
         await _finish(session, identifier, "retry", "provider_unavailable")
         return 1
     if proof.status in {"pending", "unknown"}:
@@ -205,7 +209,8 @@ async def reconcile_pending_payment(
     await session.commit()
     try:
         proof = await provider.verify(reference)
-    except ProviderUnavailableError:
+    except ProviderUnavailableError as exc:
+        session.info["worker_error"] = unexpected_context(None, exc)
         payment = await session.scalar(
             select(Payment)
             .where(Payment.id == payment_id)
