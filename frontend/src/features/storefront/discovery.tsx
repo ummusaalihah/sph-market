@@ -38,8 +38,9 @@ export function CustomRequest({ context = "" }: { context?: string }) {
           rel="noopener noreferrer"
           className="mt-3 inline-block font-bold underline"
           href={url}
+          aria-label="Chat with us on WhatsApp. Chat with the owner about a custom request."
         >
-          Chat with the owner on WhatsApp ↗
+          Chat with us on WhatsApp ↗
         </a>
       ) : config.isPending ? (
         <p role="status">Loading WhatsApp contact…</p>
@@ -86,7 +87,7 @@ const faq = [
     "Collection",
     "Where do I collect?",
     "Pickup only. Wait for your ready notice, settle the balance and bring your order reference. " +
-      (pickup ?? ""),
+    (pickup ?? ""),
   ],
   [
     "Collection",
@@ -268,6 +269,8 @@ function read() {
     return [];
   }
 }
+
+
 export function Remember({ slug }: { slug: string }) {
   useEffect(() => {
     try {
@@ -302,6 +305,7 @@ export function Recent({ exclude }: { exclude: string[] }) {
     </>
   ) : null;
 }
+
 export function Footer() {
   const { data } = useStoreConfig();
   return (
@@ -340,7 +344,7 @@ export function Footer() {
           <details key={title} open>
             <summary className="cursor-pointer font-bold">{title}</summary>
             {links.map(([label, url]) => (
-              <Link className="mt-2 block hover:underline" key={url} href={url} target={url.startsWith("https://")?"_blank":undefined} rel="noopener noreferrer">
+              <Link className="mt-2 block hover:underline" key={url} href={url} target={url.startsWith("https://") ? "_blank" : undefined} rel="noopener noreferrer">
                 {label}
               </Link>
             ))}

@@ -1,9 +1,38 @@
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.modules.notifications.models import EVENTS
+
+
+class MessagingPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    enabled: bool = True
+    name: str = Field(default="SPH Market", min_length=1, max_length=80)
+    welcome: str = Field(
+        default="Discover products, shop preorders and join group purchases.",
+        min_length=1,
+        max_length=400,
+    )
+    handover: str = Field(
+        default="Your request has been sent to our support team. You can continue sending details here.",
+        min_length=1,
+        max_length=400,
+    )
+    hours: str = Field(default="", max_length=120)
+    faq: str = Field(default="", max_length=300)
+    paused_events: list[str] = Field(default_factory=list, max_length=len(EVENTS))
+
+    @field_validator("paused_events")
+    @classmethod
+    def valid_events(cls, events: list[str]) -> list[str]:
+        if set(events).difference(EVENTS) or len(set(events)) != len(events):
+            raise ValueError("Invalid notification preference")
+        return events
 
 
 class SettingsPatch(BaseModel):
+    messaging: MessagingPreferences | None = None
     model_config = ConfigDict(extra="forbid")
     whatsapp_number: str | None = Field(default=None, pattern=r"^\+?[1-9][0-9]{7,14}$")
     whatsapp_bot_number: str | None = Field(

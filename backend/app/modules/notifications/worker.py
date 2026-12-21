@@ -16,6 +16,7 @@ from app.modules.notifications.provider import (
     UncertainNotificationError,
 )
 from app.modules.orders.models import Order
+from app.modules.settings.models import BusinessSettings
 
 
 async def _lock_notification(session: AsyncSession, identifier: UUID) -> Notification:
@@ -61,6 +62,14 @@ async def process_notification_work(
         record.requires_review = True
         record.last_error = "send_outcome_unknown_after_lease_expiry"
         record.processing_lease_until = None
+        record.next_retry_at = None
+        await session.commit()
+        return 1
+    settings = await session.get(BusinessSettings, 1)
+    if settings and record.event_type in settings.messaging.get("paused_events", []):
+        record.status = "failed"
+        record.requires_review = True
+        record.last_error = "paused_by_owner"
         record.next_retry_at = None
         await session.commit()
         return 1
@@ -191,6 +200,10 @@ async def process_notification_work(
         return 1
     row = await _lock_notification(session, identifier)
     row.provider_message_id = result.message_id
+    if config and provider.name == "mock" and config.whatsapp_simulator_enabled:
+        from app.modules.whatsapp.tracking import capture_notification
+
+        await capture_notification(session, row, config)
     row.status = "sent"
     row.sent_at = datetime.now(UTC)
     row.processing_lease_until = None

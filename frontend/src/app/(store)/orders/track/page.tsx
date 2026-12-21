@@ -1,17 +1,52 @@
 "use client";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { guest, type Summary } from "@/features/storefront/journey";
 import { StoreContainer } from "@/features/storefront/ui";
 import { OrderCard } from "@/features/storefront/payment-action";
+function subscribe(listener: () => void) {
+  window.addEventListener("hashchange", listener);
+  return () => window.removeEventListener("hashchange", listener);
+}
 export default function Track() {
-  const [result, set] = useState<{ order: Summary; phone: string } | null>(null),
+  const token = useSyncExternalStore(
+    subscribe,
+    () => /^#wa=([\w-]{43})$/.exec(location.hash)?.[1] ?? "",
+    () => "",
+  );
+  const [result, set] = useState<{ order: Summary; phone?: string } | null>(null),
     [busy, lock] = useState(false),
     [error, fail] = useState(false);
   return (
     <StoreContainer className="max-w-3xl space-y-5 py-8">
       <h1 className="text-3xl font-black">Track your order</h1>
+      {token && !result && (
+        <div className="space-y-3">
+          <p>
+            Use the browser you checked out with to review payments and receipts. This private link expires
+            after ten minutes.
+          </p>
+          <Button
+            disabled={busy}
+            onClick={async () => {
+              lock(true);
+              fail(false);
+              try {
+                set({ order: await guest<Summary>("whatsapp/order", { token }) });
+                history.replaceState(history.state, "", location.pathname);
+              } catch {
+                fail(true);
+              } finally {
+                lock(false);
+              }
+            }}
+          >
+            Review payments and receipts
+          </Button>
+          <p>On another device, enter your order details below.</p>
+        </div>
+      )}
       <form
         className="space-y-4"
         onSubmit={async (e) => {

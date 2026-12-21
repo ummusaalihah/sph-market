@@ -28,6 +28,8 @@ from app.modules.pricing.fx import configured_provider, scheduled_refresh
 from app.modules.procurement.worker import close_expired_batch
 from app.modules.refunds.worker import process_refund_work
 from app.modules.rollovers.worker import expire_rollover_proposals
+from app.modules.whatsapp.retention import retention_job
+from app.modules.whatsapp.worker import process as process_whatsapp
 
 logger = logging.getLogger(__name__)
 Operation = Callable[[AsyncSession], Awaitable[int]]
@@ -63,6 +65,16 @@ def operations(
         "batches": close_expired_batch,
         "reservations": release_expired_unpaid,
         "rate_limits": clean_expired_rate_limits,
+        **(
+            {"whatsapp_retention": retention_job(config)}
+            if config.whatsapp_retention_enabled
+            else {}
+        ),
+        **(
+            {"whatsapp": partial(process_whatsapp, config=config)}
+            if config.whatsapp_simulator_enabled or config.whatsapp_bot_enabled
+            else {}
+        ),
     }
 
 

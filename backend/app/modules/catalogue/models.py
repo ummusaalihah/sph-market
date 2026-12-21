@@ -1,8 +1,10 @@
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -53,6 +55,7 @@ class Product(TimestampMixin, Base):
     slug: Mapped[str] = mapped_column(String(250), unique=True)
     description: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"))
     category: Mapped[Category | None] = relationship(
         back_populates="products", lazy="raise"

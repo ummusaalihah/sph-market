@@ -1,5 +1,6 @@
 "use client";
 
+import { MessagingSettings } from "./messaging-settings";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -115,6 +116,7 @@ export function SettingsPage() {
         title="Business settings"
         description="Manage public contacts, pricing, quotes and refunds."
       />
+      {canUpdate && <MessagingSettings />}
       <QueryPanel query={query}>
         {(settings) => <SettingsEditor key={settings.updated_at} settings={settings} canUpdate={canUpdate} />}
       </QueryPanel>

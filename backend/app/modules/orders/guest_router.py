@@ -248,3 +248,46 @@ async def receipt(payload: Attempt, request: Request, session=Depends(get_db)):
             "Content-Disposition": 'attachment; filename="SPH-receipt.pdf"',
         },
     )
+
+
+class Transfer(BaseModel):
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+@router.post("/whatsapp/order")
+async def whatsapp_order(
+    payload: Transfer, request: Request, digest=Depends(device), session=Depends(get_db)
+):
+    from app.modules.whatsapp.tracking import open_order
+
+    await enforce_limit(request, session, "whatsapp_transfer")
+    return await open_order(session, payload.token, digest, request.app.state.settings)
+
+
+@router.post("/whatsapp")
+async def transfer(
+    payload: Transfer, request: Request, digest=Depends(device), session=Depends(get_db)
+):
+    from app.modules.whatsapp.cart import claim
+
+    await enforce_limit(request, session, "whatsapp_transfer")
+    return await claim(session, payload.token, digest, request.app.state.settings)
+
+
+@router.post("/whatsapp/checkout", status_code=201)
+async def transferred_checkout(
+    payload: OrderRequest,
+    transfer: Transfer,
+    request: Request,
+    digest=Depends(device),
+    session=Depends(get_db),
+):
+    config = request.app.state.settings
+    return await create_orders(
+        session,
+        payload,
+        config.jwt_secret,
+        guest_digest=digest,
+        checkout_config=config,
+        handoff=transfer.token,
+    )

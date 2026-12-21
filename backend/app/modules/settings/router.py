@@ -43,6 +43,8 @@ async def patch_settings(
     user: User = Depends(require_permission("settings.update")),
 ):
     changes = payload.model_dump(exclude_unset=True)
+    if payload.messaging is not None:
+        changes["messaging"] = payload.messaging.model_dump()
     if not changes or any(value is None for value in changes.values()):
         raise HTTPException(status_code=422)
     return output(

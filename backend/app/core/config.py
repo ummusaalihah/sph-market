@@ -1,6 +1,7 @@
+import re
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -50,6 +51,10 @@ class Settings(BaseSettings):
     payment_initialize_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
     payment_verify_rate_limit_per_15_minutes: int = Field(default=10, gt=0)
     notification_provider: Literal["mock", "meta", "disabled"] = "mock"
+    whatsapp_retention_enabled: bool = False
+    whatsapp_simulator_enabled: bool = False
+    whatsapp_bot_enabled: bool = False
+    whatsapp_business_account_id: str = ""
     whatsapp_access_token: str = ""
     whatsapp_phone_number_id: str = ""
     whatsapp_app_secret: str = ""
@@ -66,6 +71,28 @@ class Settings(BaseSettings):
         Literal["payment_confirmed", "balance_payment_confirmed"]
     ] = []
     whatsapp_templates: dict[str, str] = {}
+
+    @model_validator(mode="after")
+    def validate_messaging(self):
+        if self.whatsapp_bot_enabled and (
+            self.whatsapp_simulator_enabled
+            or self.notification_provider != "meta"
+            or not all(
+                (
+                    self.whatsapp_app_secret,
+                    self.whatsapp_verify_token,
+                    self.whatsapp_access_token,
+                )
+            )
+            or not self.whatsapp_phone_number_id.isdigit()
+            or not self.whatsapp_business_account_id.isdigit()
+            or not re.fullmatch(r"v[0-9]+[.][0-9]+", self.whatsapp_api_version)
+            or not self.storefront_origin.startswith("https://")
+        ):
+            raise ValueError(
+                "Live chat requires configured Meta credentials, HTTPS storefront and disabled simulator"
+            )
+        return self
 
 
 settings = Settings()

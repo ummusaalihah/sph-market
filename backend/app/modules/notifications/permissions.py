@@ -6,8 +6,22 @@ from sqlalchemy.orm import selectinload
 
 from app.modules.identity.models import Permission, Role
 
-WORKER = ("dashboard.read", "reports.orders.read", "reports.procurement.read", "notifications.read", "notifications.retry")
-OWNER = (*WORKER, "financial_reports.read", "notifications.reconcile")
+WORKER = (
+    "dashboard.read",
+    "reports.orders.read",
+    "reports.procurement.read",
+    "notifications.read",
+    "notifications.retry",
+    "conversations.read",
+    "conversations.respond",
+)
+OWNER = (
+    *WORKER,
+    "financial_reports.read",
+    "notifications.reconcile",
+    "conversations.assign",
+    "conversations.simulate",
+)
 
 
 async def provision_m8_permissions(session: AsyncSession) -> None:

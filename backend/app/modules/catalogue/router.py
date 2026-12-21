@@ -68,7 +68,11 @@ def staff_permission(code: str):
 
 def output(entity):
     fields = entity.__table__.columns.keys()
-    return {key: getattr(entity, key) for key in fields if key != "stock_quantity"}
+    return {
+        key: getattr(entity, key)
+        for key in fields
+        if key not in ("stock_quantity", "deleted_at")
+    }
 
 
 def public_output(entity):
@@ -441,7 +445,9 @@ async def admin_products(
     state = case(
         (Product.is_active, "published"), (deactivated, "inactive"), else_="draft"
     )
-    query = select(Product, state.label("publication"))
+    query = select(Product, state.label("publication")).where(
+        Product.deleted_at.is_(None)
+    )
     if search:
         query = query.where(
             or_(
@@ -608,6 +614,25 @@ async def add_product(
         request,
         "products.create",
     )
+
+
+@router.delete("/admin/products/{identifier}")
+async def delete_product(
+    identifier: UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(staff_permission("products.delete")),
+):
+    await mutate(
+        session,
+        Product,
+        {"is_active": False, "deleted_at": datetime.now(UTC)},
+        user_id=user.id,
+        action="products.delete",
+        identifier=identifier,
+        request_id=request.state.request_id,
+    )
+    return {"deleted": identifier}
 
 
 @router.patch("/admin/products/{identifier}")

@@ -37,6 +37,21 @@ export default function Checkout() {
     docs = policies.data?.documents;
   const cart = useCart(),
     router = useRouter();
+  const [token, setToken] = useState("");
+  const [transfer, setTransfer] = useState<CartLine[] | null>(null);
+  async function importCart() {
+    lock(true);
+    fail("");
+    try {
+      await guest("session");
+      setTransfer(await guest<CartLine[]>("whatsapp", { token }));
+      start(true);
+    } catch {
+      fail("This link is expired, unavailable or open on another device. Type Cart in WhatsApp for a new link.");
+    } finally {
+      lock(false);
+    }
+  }
   const [buy, setBuy] = useState<CartLine | null>(null),
     [ready, start] = useState(false),
     [error, fail] = useState(""),
@@ -62,11 +77,16 @@ export default function Checkout() {
         sessionStorage.removeItem(retryKey);
         if (recovery.created) {
           if (sessionStorage.getItem(retryKey + "-mode") === "buy") sessionStorage.removeItem(buyKey);
-          else remove.current(recovery.offers);
+          else if (sessionStorage.getItem(retryKey + "-mode") !== "wa") remove.current(recovery.offers);
           placed(true);
           router.replace("/my-orders");
           return;
         }
+      }
+      const link = new URLSearchParams(location.hash.slice(1)).get("wa");
+      if (link) {
+        setToken(link);
+        return;
       }
       if (direct) {
         const line = JSON.parse(sessionStorage.getItem(buyKey) ?? "null");
@@ -86,7 +106,7 @@ export default function Checkout() {
       stopped = true;
     };
   }, [cart.ready, router]);
-  const lines = useMemo(() => (buy ? [buy] : cart.lines), [buy, cart.lines]);
+  const lines = useMemo(() => transfer ?? (buy ? [buy] : cart.lines), [transfer, buy, cart.lines]);
   const { checking, eligible, blocked, offers } = useAvailability(lines);
   const items = cartQuoteItems(eligible);
   const quote = useQuery({
@@ -197,6 +217,7 @@ export default function Checkout() {
         full_name: String(form.get("name")).trim(),
         email: String(form.get("email")).trim(),
         phone_number: phone,
+        ...(token && form.has("updates") ? { whatsapp_consent: true } : {}),
       },
       acceptance: { agreed: true, terms: docs.terms.version, refunds: docs.refunds.version },
       customer_note: form.get("note") || null,
@@ -212,8 +233,8 @@ export default function Checkout() {
       if (prior) {
         const result = await guest<{ created: boolean; offers: string[] }>("recover", { key: prior });
         if (result.created) {
-          if (!buy) cart.removeMany(result.offers);
-          else sessionStorage.removeItem(buyKey);
+          if (!buy && !token) cart.removeMany(result.offers);
+          else if (buy) sessionStorage.removeItem(buyKey);
           sessionStorage.removeItem(retryKey);
           placed(true);
           router.replace("/my-orders");
@@ -224,12 +245,15 @@ export default function Checkout() {
       attempt.current = checkoutKey(attempt.current, payload, () => crypto.randomUUID());
       const key = attempt.current.key;
       sessionStorage.setItem(retryKey, key);
-      sessionStorage.setItem(retryKey + "-mode", buy ? "buy" : "cart");
-      const result = await guest<CreatedOrders>("checkout", { ...payload, idempotency_key: key });
+      sessionStorage.setItem(retryKey + "-mode", token ? "wa" : buy ? "buy" : "cart");
+      const order = { ...payload, idempotency_key: key };
+      const result = token
+        ? await guest<CreatedOrders>("whatsapp/checkout", { payload: order, transfer: { token } })
+        : await guest<CreatedOrders>("checkout", order);
       done = true;
       placed(true);
       if (buy) sessionStorage.removeItem(buyKey);
-      else cart.removeMany(chosen.flatMap((g) => g.items.map((i) => i.offer_id)));
+      else if (!token) cart.removeMany(chosen.flatMap((g) => g.items.map((i) => i.offer_id)));
       sessionStorage.removeItem(retryKey);
       if (result.orders.length === 1)
         await pay({ order_reference: result.orders[0].reference }, decimal(now), crypto.randomUUID());
@@ -262,6 +286,14 @@ export default function Checkout() {
       locked.current = false;
     }
   }
+  if (token && !transfer) return (
+    <StoreContainer className="space-y-4 py-10">
+      <h1 className="text-3xl font-bold">Your WhatsApp cart</h1>
+      <p>Open this cart on this device to review current prices. Your website cart stays separate.</p>
+      {error && <p role="alert">{error}</p>}
+      <Button disabled={busy} onClick={importCart}>Review cart</Button>
+    </StoreContainer>
+  );
   if (created || (!ready && error) || (ready && !lines.length))
     return (
       <StoreContainer className="space-y-4 py-10">
@@ -490,6 +522,12 @@ export default function Checkout() {
           ) : docs && !docs.terms.published ? (
             <p className="text-xs text-stone-600">The policies below are in draft.</p>
           ) : null}
+          {token && (
+            <label className="block">
+              <input type="checkbox" name="updates" /> Send WhatsApp order updates and payment receipts.
+              For an existing profile, send START SPH UPDATES to the business number. Send STOP to opt out.
+            </label>
+          )}
           <label
             className="block"
             key={JSON.stringify([

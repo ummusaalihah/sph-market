@@ -12,7 +12,7 @@ from app.modules.catalogue.models import Category, Product, ProductImage, Produc
 
 async def get_required(session: AsyncSession, model, identifier: UUID):
     result = await session.get(model, identifier)
-    if result is None:
+    if result is None or (model is Product and result.deleted_at is not None):
         raise ResourceNotFoundError()
     return result
 
@@ -46,7 +46,14 @@ async def mutate(
             session.add(entity)
             old = None
         else:
-            entity = await get_required(session, model, identifier)
+            if model is Product:
+                entity = await session.get(
+                    Product, identifier, with_for_update=True, populate_existing=True
+                )
+                if entity is None or entity.deleted_at is not None:
+                    raise ResourceNotFoundError()
+            else:
+                entity = await get_required(session, model, identifier)
             if model is ProductImage and values.get("variant_id"):
                 variant = await get_required(
                     session, ProductVariant, values["variant_id"]
