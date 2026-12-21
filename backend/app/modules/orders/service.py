@@ -239,12 +239,15 @@ async def create_orders(
     source: str = "web",
     guest_digest: str | None = None,
     checkout_config=None,
+    handoff: str | None = None,
     actor_id: UUID | None = None,
 ) -> dict:
     body = payload.model_dump(mode="json")
     if payload.acceptance is None:
         body.pop("acceptance", None)
     request_hash = fingerprint(body)
+    if handoff:
+        request_hash = fingerprint([request_hash, handoff])
     if guest_digest:
         request_hash = fingerprint([request_hash, guest_digest])
     await session.execute(
@@ -304,6 +307,12 @@ async def create_orders(
             "fulfilment_method": claims["request"]["fulfilment_method"],
         }
     )
+    if handoff:
+        from app.modules.whatsapp.cart import consume
+
+        await consume(
+            session, handoff, guest_digest, checkout_config, payload, selected_quoted
+        )
     current = await calculate_groups(session, selected_request, lock=True)
     if claims["exp"] <= datetime.now(UTC).timestamp():
         raise ConflictError("Quote expired; request a new quote")
@@ -323,7 +332,7 @@ async def create_orders(
             if group["moq_campaign_id"]
             else None,
             purchase_type=group["purchase_type"],
-            source=source,
+            source="whatsapp" if handoff else source,
             status="pending",
             fulfilment_method=group["fulfilment_method"],
             currency="NGN",
@@ -398,7 +407,7 @@ async def create_orders(
             action="orders.create",
             entity_type="orders",
             entity_id=str(order.id),
-            new_values={"source": source, "total_amount": group["total_amount"]},
+            new_values={"source": order.source, "total_amount": group["total_amount"]},
         )
         await queue_event(
             session,

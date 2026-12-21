@@ -19,3 +19,5 @@
 - Resolve conflicts between specifications with the human owner before implementing the affected task. Do not silently invent financial or procurement policy. Consult outstanding decisions in the database design, architecture and implementation plan.
 - The implementation plan's original filename contains a spelling error (`09-imlementation-plan.md`); it is intentionally retained to preserve paths.
 - Render deployment is an optional deployment approach discussed later; it is not an approved replacement for the Docker Compose baseline. Decide hosting during M9.
+
+See the [WhatsApp commerce guide](whatsapp-commerce.md) for conversation routes, local simulation, rollout and verification. The integration extends the M8 transactional messaging scope.

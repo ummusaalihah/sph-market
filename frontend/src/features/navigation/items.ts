@@ -1,4 +1,4 @@
-import { BarChart3, Bell, Boxes, CreditCard, FileClock, LayoutDashboard, Package, PackageCheck, RotateCcw, Settings, ShoppingCart, SlidersHorizontal, Users, UsersRound } from "lucide-react";
+import { MessagesSquare, BarChart3, Bell, Boxes, CreditCard, FileClock, LayoutDashboard, Package, PackageCheck, RotateCcw, Settings, ShoppingCart, SlidersHorizontal, Users, UsersRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 export type NavGroup = "Overview" | "Sales" | "Catalogue" | "Purchasing" | "Finance" | "Business" | "Administration";
@@ -14,6 +14,7 @@ export const navigation: NavItem[] = [
   { label: "Payments", href: "/payments", permissions: ["payments.read"], icon: CreditCard, group: "Finance", ready: true },
   { label: "Refunds and rollovers", href: "/admin/refunds", permissions: ["refunds.read", "rollovers.read"], icon: RotateCcw, group: "Finance", ready: true },
   { label: "Reports", href: "/reports", permissions: ["reports.orders.read", "reports.procurement.read", "financial_reports.read"], icon: BarChart3, group: "Business", ready: true },
+  { label: "Conversations", href: "/conversations", permissions: ["conversations.read"], icon: MessagesSquare, group: "Business", ready: true },
   { label: "Notifications", href: "/notifications", permissions: ["notifications.read"], icon: Bell, group: "Business", ready: true },
   { label: "Staff", href: "/staff", permissions: ["users.read"], icon: Users, group: "Administration", ready: true },
   { label: "Settings", href: "/settings", permissions: ["settings.read"], icon: Settings, group: "Administration", ready: true },

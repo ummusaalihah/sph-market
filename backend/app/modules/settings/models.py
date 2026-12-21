@@ -12,6 +12,7 @@ from sqlalchemy import (
     Uuid,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -43,6 +44,7 @@ class BusinessSettings(Base):
         ),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    messaging: Mapped[dict] = mapped_column(JSONB, server_default="{}")
     whatsapp_number: Mapped[str] = mapped_column(
         String(16), server_default="+2347047910399"
     )

@@ -19,6 +19,7 @@ from app.modules.refunds.router import router as refunds_router
 from app.modules.reporting.router import router as reporting_router
 from app.modules.rollovers.router import router as rollovers_router
 from app.modules.settings.router import router as settings_router
+from app.modules.whatsapp.router import router as chat_router
 
 api_router = APIRouter()
 api_router.include_router(identity_router)
@@ -40,3 +41,4 @@ api_router.include_router(rollovers_router)
 api_router.include_router(reporting_router)
 api_router.include_router(notifications_router)
 api_router.include_router(whatsapp_webhook_router)
+api_router.include_router(chat_router)

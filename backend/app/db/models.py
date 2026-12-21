@@ -18,16 +18,20 @@ from app.modules.refunds.models import Refund, RefundTransaction
 from app.modules.reporting.costs import OrderCost
 from app.modules.rollovers.models import OrderRollover
 from app.modules.settings.models import BusinessSettings
+from app.modules.whatsapp.models import Conversation, Handoff, Message
 
 __all__ = [
     "AuditLog",
     "BusinessSettings",
     "Category",
     "CheckoutRequest",
+    "Conversation",
     "CurrencySettings",
     "Customer",
     "ExchangeRate",
+    "Handoff",
     "IncomingStock",
+    "Message",
     "MoqCampaign",
     "Notification",
     "Order",

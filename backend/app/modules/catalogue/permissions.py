@@ -13,7 +13,12 @@ CATALOGUE_PERMISSIONS = (
     "variants.manage",
     "product_images.manage",
 )
-OWNER_PERMISSIONS = (*CATALOGUE_PERMISSIONS, "settings.read", "settings.update")
+OWNER_PERMISSIONS = (
+    *CATALOGUE_PERMISSIONS,
+    "products.delete",
+    "settings.read",
+    "settings.update",
+)
 WORKER_PERMISSIONS = CATALOGUE_PERMISSIONS
 
 

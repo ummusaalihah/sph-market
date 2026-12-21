@@ -16,6 +16,9 @@ class JsonFormatter(logging.Formatter):
         }
         for field in (
             "request_id",
+            "message_id",
+            "delivery_status",
+            "transition",
             "method",
             "path",
             "status_code",

@@ -40,6 +40,10 @@ EXPECTED_TABLES = {
     "refund_transactions",
     "order_rollovers",
     "notifications",
+    "order_costs",
+    "whatsapp_conversations",
+    "whatsapp_messages",
+    "whatsapp_handoffs",
 }
 BACKEND_ROOT = Path(__file__).parents[2]
 
