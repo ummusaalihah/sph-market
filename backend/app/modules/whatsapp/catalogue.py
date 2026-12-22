@@ -143,7 +143,7 @@ async def browse(session, chat, ctx, action, raw, menu):
                     ("search", "Search again"),
                     ("categories", "Browse categories"),
                     ("custom", "Request a product"),
-                    ("admin", "Speak to an admin"),
+                    ("admin", "Talk to us"),
                 ],
             )
         page(ctx, options, result["total"])

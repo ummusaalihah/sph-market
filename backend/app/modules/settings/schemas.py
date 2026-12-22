@@ -10,12 +10,12 @@ class MessagingPreferences(BaseModel):
     enabled: bool = True
     name: str = Field(default="SPH Market", min_length=1, max_length=80)
     welcome: str = Field(
-        default="Discover products, shop preorders and join group purchases.",
+        default="Browse our products, place a preorder or join a group buy.",
         min_length=1,
         max_length=400,
     )
     handover: str = Field(
-        default="Your request has been sent to our support team. You can continue sending details here.",
+        default="We’ve received your message. You can send us more details here while you wait for a reply.",
         min_length=1,
         max_length=400,
     )

@@ -518,14 +518,14 @@ export default function Checkout() {
           {policies.isError ? (
             <StoreError message="Unable to load policies." retry={() => void policies.refetch()} />
           ) : policies.data && !policies.data.checkout_enabled ? (
-            <p role="alert">Ordering is paused until the policies are published.</p>
+            <p role="alert">We’ve paused checkout until our policies take effect.</p>
           ) : docs && !docs.terms.published ? (
-            <p className="text-xs text-stone-600">The policies below are in draft.</p>
+            <p className="text-xs text-stone-600">These policies aren’t in effect yet.</p>
           ) : null}
           {token && (
             <label className="block">
-              <input type="checkbox" name="updates" /> Send WhatsApp order updates and payment receipts.
-              For an existing profile, send START SPH UPDATES to the business number. Send STOP to opt out.
+              <input type="checkbox" name="updates" /> Send me order updates and payment receipts on WhatsApp.
+              If you already have a profile, send us START SPH UPDATES on WhatsApp. Send STOP to opt out.
             </label>
           )}
           <label

@@ -6,7 +6,7 @@ Keep live messaging off during development. Use only disposable synthetic data. 
 
 ### Product removal and policies
 
-The owner approved the current checkout policies. The local configuration and example use 2026-12-21, the approval date, for publication. The wording is unchanged, including the privacy section’s review note. A later change to content or effective date changes the document version. The server requires fresh acceptance when versions change. Set the approved date explicitly in each target environment. Production still blocks checkout without an effective date.
+The owner approved the current checkout policies. Production defaults to the approved effective date of 2026-12-21. A later change to content or effective date changes the document version. The server requires fresh acceptance when versions change. Use POLICY_EFFECTIVE_DATE to override the date. A future date hides the policies and blocks checkout in production until that date in Lagos.
 
 After migration and permission provisioning, open Products and categories, choose Delete product and confirm. DELETE /api/v1/admin/products/{id} requires products.delete, granted to the owner by default. The service locks the product, marks it deleted, unpublishes it and records the actor and previous values in the audit log. A deleted product cannot be republished through status changes. Its slug, SKUs, variants, images, inventory records and historical references remain reserved. This follows the archive requirement in the database specification.
 

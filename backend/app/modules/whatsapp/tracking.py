@@ -163,9 +163,18 @@ async def capture_notification(session, notification, config):
     )
     if not chat:
         return
-    body = (
-        notification.event_type.replace("_", " ").capitalize() + " · " + order.reference
-    )
+    updates = {
+        "batch_schedule_changed": "We’ve updated your batch schedule.",
+        "order_received": "We’ve received your order.",
+        "payment_confirmed": "We’ve confirmed your payment.",
+        "balance_payment_confirmed": "We’ve confirmed your balance payment.",
+        "order_ready": "Your order is ready for pickup. Bring your order reference.",
+        "order_cancelled": "Your order has been cancelled.",
+        "refund_confirmed": "We’ve confirmed your refund.",
+        "moq_unsuccessful": "Your group buy fell short. Contact us about your options.",
+        "moq_rollover_confirmed": "We’ve moved your order to the new batch.",
+    }
+    body = f"{updates[notification.event_type]}\nOrder reference: {order.reference}"
     amounts = notification.payload.get("amount_parameters")
     if amounts and notification.event_type in (
         "payment_confirmed",

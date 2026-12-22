@@ -12,7 +12,7 @@ import { useAuth } from "@/features/auth/auth-context";
 
 export interface Page<T> { items: T[]; total: number; limit: number; offset: number }
 export type Entity = { id: string };
-export type MutationRequest = { path: string; method: "POST" | "PATCH" | "DELETE"; body?: unknown; headers?: HeadersInit; confirm?: string };
+export type MutationRequest = { path: string; method: "POST" | "PATCH" | "DELETE"; body?: unknown; headers?: HeadersInit; confirm?: string; batch?: "more" | "last" };
 
 export function useAllowed(...codes: string[]) {
   const { user } = useAuth();
@@ -30,8 +30,11 @@ export function useAdminMutation() {
   const [fields,setFields] = useState<Record<string,string>>({});
   const mutation = useMutation({
     mutationFn: ({ path, method, body, headers }: MutationRequest) => api.request<unknown>(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }, {recoverMutation:true}),
-    onSuccess: (_, request) => {
+    onSettled: (_, error, request) => {
+      // Refresh once after the last write, or after a partial batch failure.
       if (request.path.endsWith("/price-preview")) return;
+      if (error && !request.batch) return;
+      if (!error && request.batch === "more") return;
       const deletedOffer = request.method === "DELETE" && request.path.startsWith("/admin/offers/")
         ? request.path.split("/").pop() : undefined;
       return queryClient.invalidateQueries({

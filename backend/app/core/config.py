@@ -62,7 +62,11 @@ class Settings(BaseSettings):
     whatsapp_api_version: str = "v27.0"
     storefront_palette: Literal["market", "indigo"] = "market"
     storefront_origin: str = ""
-    policy_effective_date: str = ""
+    policy_effective_date: str = Field(
+        default_factory=lambda data: (
+            "2026-12-21" if data.get("app_env") == "production" else ""
+        )
+    )
     review_checkout_terms: bool = False
     whatsapp_document_templates: list[
         Literal["payment_confirmed", "balance_payment_confirmed"]

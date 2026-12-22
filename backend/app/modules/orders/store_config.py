@@ -53,45 +53,45 @@ CONTENT = {
         ],
         [
             "Available now",
-            "Stock requires full payment. Please wait for a pickup notice before travelling.",
+            "We require full payment for items in stock. Please wait until we tell you your order is ready before travelling to collect it.",
         ],
         [
             "Preorders",
-            "We procure items in scheduled batches. Review freight charges and the order deadline. Arrival dates are estimates. Contact support about delays and available options.",
+            "We order items in scheduled batches. Check the freight charges and order deadline before you pay. Arrival dates are estimates. If your batch is delayed, contact us to discuss your options.",
         ],
         [
             "Group buys",
-            "Pooled offers combine eligible units. Individual campaigns require one eligible order meeting the target. Smaller eligible orders participate once it succeeds. Each offer has its own minimum.",
+            "For pooled group buys, we add up all eligible units. For individual group buys, one eligible order must reach the target. We then include smaller eligible orders. Each offer has its own minimum.",
         ],
         [
             "Payments",
-            "Orders may require a deposit or full payment. Different batches and campaigns can require separate payments. Credit follows verification. Each credited payment has a receipt.",
+            "We show you whether to pay a deposit or the full amount at checkout. You may need to pay separately for different batches or campaigns. We verify each payment before crediting it and issuing a receipt.",
         ],
         [
             "Pickup and tracking",
-            "Pay in full before collection. Bring your order reference for verification. Check My Orders or Track order for progress.",
+            "Pay your balance in full before collection and bring your order reference so we can verify your order. Follow your progress in My Orders or Track order.",
         ],
         [
             "Custom sourcing",
-            "An enquiry does not place an order or guarantee price or arrival. The owner confirms any offer separately.",
+            "We’ll confirm availability, price and timing separately. Sending us a request does not place an order or guarantee a price or arrival date.",
         ],
         [
             "Problems and cancellations",
-            "Contact support with your reference. See Refunds for failed campaigns and cancellation options. Your statutory rights remain protected.",
+            "Contact us with your order reference. Our refund policy explains your options if a group buy falls short or you need to cancel. Your statutory rights remain protected.",
         ],
     ],
     "refunds": [
         [
             "Failed group purchases",
-            "Eligible customers can request a full refund or consider a replacement batch. We require your explicit agreement to transfer credit.",
+            "If your group buy falls short and you qualify, you can ask us for a full refund or consider a replacement batch. We only transfer your credit with your explicit agreement.",
         ],
         [
             "Cancellation and product issues",
-            "Contact support with your order reference about cancellation, damage, defects or an incorrect product. We review eligibility and explain applicable lawful charges before processing. Your statutory rights remain protected.",
+            "If you need to cancel or receive a damaged, faulty or incorrect item, contact us with your order reference. We check eligibility and explain any lawful charges before processing your request. Your statutory rights remain protected.",
         ],
         [
             "Refund status",
-            "Approval and successful settlement are separate. Completed refunds appear in the current order statement. Original payment receipts remain available. Contact support about unresolved payments.",
+            "An approved refund can still be pending. We show completed refunds on your order statement and keep your original payment receipts available. Contact us if a payment is still unresolved.",
         ],
     ],
     "privacy": [
@@ -101,19 +101,19 @@ CONTENT = {
         ],
         [
             "Services",
-            "Paystack handles payment processing. Meta handles WhatsApp messages when enabled. Hosting, database and product image providers support the shop.",
+            "We use Paystack to process payments and Meta to handle WhatsApp messages when enabled. We also use providers to host our shop, store data and display product images.",
         ],
         [
             "Your browser",
-            "We keep cart selections and recently viewed public product identifiers on this device. A session cookie links new orders for up to 24 hours. Use Forget orders on shared devices. Reference and phone recover a single order.",
+            "We save your cart and the public IDs of products you recently viewed on this device. We use a session cookie to link new orders for up to 24 hours. On shared devices, select Forget orders. You can still look up one order with your reference and phone number.",
         ],
         [
             "WhatsApp",
-            "Order updates and receipts are automatic with your permission. Send STOP to the business on WhatsApp to opt out. You can still use the website.",
+            "With your permission, we automatically send you order updates and receipts on WhatsApp. Send us STOP on WhatsApp to opt out. You can still use our website.",
         ],
         [
             "Retention and contact",
-            "For privacy enquiries contact the store. Retention periods, controller contact, processor details and rights procedures require owner review before publication.",
+            "Contact us using the details below to ask what information we keep, how long we keep it, who processes it or how to exercise your privacy rights.",
         ],
     ],
 }
