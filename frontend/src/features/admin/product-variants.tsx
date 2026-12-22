@@ -45,6 +45,7 @@ export function VariantsStep({ product, dirty }: { product: Product; dirty: (val
         path: editing ? "/admin/variants/" + editing.id : path,
         method: editing ? "PATCH" : "POST",
         body: proposal,
+        batch: count + 1 < list.length ? "more" : "last",
       });
       if (!saved) {
         if (bulk) setNotice(count + " saved in this attempt. Review remaining combinations.");

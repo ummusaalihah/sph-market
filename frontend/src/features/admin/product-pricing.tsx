@@ -193,6 +193,7 @@ export function PriceEditor({ targets, dirty }: { targets: Target[]; dirty?: (va
         if (save) {
           const result = await action.execute<Offer>({
             path: path + "/pricing",
+            batch: count + 1 < remaining.length ? "more" : "last",
             method: "PATCH",
             body: { ...body(o), expected_fingerprint: previews[o.id].fingerprint },
           });

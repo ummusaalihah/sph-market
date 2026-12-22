@@ -15,7 +15,7 @@ All paths below are relative to `/api/v1`. See the master reference for common c
 | Method | Path | Access / permission | Success | Request → response / purpose |
 |---|---|---|---|---|
 | GET | `/variants/{id}/offers` | Public | 200 | Available customer-safe offers |
-| GET | `/admin/offers` | Staff: offers.read | 200 | Filters and pagination |
+| GET | `/admin/offers` | Staff: offers.read | 200 | Optional product_id, variant_id, purchase_type and is_active filters with limit and offset |
 | GET | `/admin/offers/{id}` | Staff: offers.read | 200 | Offer details; financial fields owner-only |
 | POST | `/admin/offers` | Staff: offers.create | 201 | variant_id, purchase_type, batch_id, moq_campaign_id, min_order_quantity → inactive offer |
 | PATCH | `/admin/offers/{id}` | Staff: offers.update | 200 | Allowed non-pricing fields |

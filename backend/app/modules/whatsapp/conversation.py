@@ -76,7 +76,7 @@ async def respond(session, chat, message, config):
     elif message.kind != "text" and not (
         chat.state == "custom" and message.kind in ("image", "document")
     ):
-        return Content(text="Type Menu to shop or Admin for help with an attachment.")
+        return Content(text="Type Menu to shop or Talk to us if you need help with a file or photo.")
     elif (
         raw.isascii()
         and raw.isdigit()
@@ -95,6 +95,8 @@ async def respond(session, chat, message, config):
         "hello sph market",
     ):
         action = "main"
+    elif cmd in ("talk to us", "contact us", "support"):
+        action = "admin"
     elif cmd in ("cart", "help", "admin", "search", "shop", "track"):
         action = cmd
     elif cmd == "back":
@@ -152,7 +154,7 @@ async def respond(session, chat, message, config):
             [
                 ("faq", "FAQs"),
                 ("custom", "Request a product"),
-                ("admin", "Speak to an admin"),
+                ("admin", "Talk to us"),
                 ("main", "Main menu"),
             ],
         )
@@ -164,7 +166,7 @@ async def respond(session, chat, message, config):
         ),
         "stock": (
             "Available stock",
-            "Choose Available now under Shop. Availability is checked again at checkout.",
+            "Choose Available now under Shop. We’ll check your items again at checkout.",
         ),
         "preorders": (
             "Preorders",
@@ -180,15 +182,15 @@ async def respond(session, chat, message, config):
         ),
         "methods": (
             "Payment methods",
-            "Use the payment options shown at secure website checkout. Never share card details in chat.",
+            "Pay securely on our website at checkout. Never share card details in chat.",
         ),
         "pickup": (
             "Pickup",
-            "Choose pickup at checkout. Track your order to check readiness before collecting.",
+            "Wait until we confirm your order is ready, then bring your order reference when you collect it.",
         ),
         "refunds": (
             "Refunds",
-            f"See our refund policy and contact support with your order reference. {site}/refunds",
+            f"See our refund policy and contact us with your order reference. {site}/refunds",
         ),
         "changes": (
             "Batch changes",
@@ -204,7 +206,7 @@ async def respond(session, chat, message, config):
             f"{title}\n{answer}",
             [
                 ("faq", "More questions"),
-                ("admin", "Contact support"),
+                ("admin", "Talk to us"),
                 ("main", "Main menu"),
             ],
         )
@@ -223,7 +225,7 @@ async def respond(session, chat, message, config):
                 if more
                 else ("more_faq", "Refunds & batch changes"),
                 ("custom", "Custom request"),
-                ("admin", "Contact support"),
+                ("admin", "Talk to us"),
             ],
         )
     if action == "custom":
@@ -239,7 +241,7 @@ async def respond(session, chat, message, config):
             chat,
             ctx,
             "handover",
-            "Your custom request is in the support inbox. You can add a reference image or more details here.",
+            "We’ve received your request. You can send us a photo or add more details here.",
         )
     if action == "admin":
         await pause(session, chat, "Support requested")
@@ -265,4 +267,4 @@ async def respond(session, chat, message, config):
             return result
     except ApplicationError:
         return Content(text="No longer available. Type Shop to browse again.")
-    return Content(text="Please use the latest choices, type Menu or ask for Admin.")
+    return Content(text="Choose an option above, type Menu to start again or type Talk to us for help.")

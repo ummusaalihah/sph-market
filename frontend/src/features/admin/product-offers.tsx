@@ -1,7 +1,7 @@
 import { OfferActions } from "./offer-actions";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -41,23 +41,23 @@ export function useOptions(product: Product) {
     ["campaigns"],
     useAllowed("moq_campaigns.read") ? "/admin/moq-campaigns" : null,
   );
-  const queries = useQueries({
-    queries: product.variants.map((v) => ({
-      queryKey: ["admin", "product-offers", v.id],
-      enabled: read,
-      queryFn: async () => {
-        const rows: Offer[] = [];
-        while (true) {
-          const page = await api.request<Page<Offer>>(
-            "/admin/offers?variant_id=" + v.id + "&limit=100&offset=" + rows.length,
-          );
-          rows.push(...page.items);
-          if (!page.items.length || rows.length >= page.total) return rows;
-        }
-      },
-    })),
+  const query = useQuery({
+    queryKey: ["admin", "product-offers", product.id],
+    enabled: read && product.variants.length > 0,
+    queryFn: async () => {
+      const rows: Offer[] = [];
+      while (true) {
+        const page = await api.request<Page<Offer>>(
+          "/admin/offers?product_id=" + product.id + "&limit=100&offset=" + rows.length,
+        );
+        rows.push(...page.items);
+        if (!page.items.length || rows.length >= page.total) return rows;
+      }
+    },
   });
-  const offers = queries.flatMap((q) => q.data ?? []);
+  // Older API instances may ignore the product filter during a rolling deployment.
+  const variantIds = new Set(product.variants.map((variant) => variant.id));
+  const offers = (query.data ?? []).filter((offer) => variantIds.has(offer.variant_id));
   function kind(o: Offer) {
     return campaigns.data?.find((c) => c.id === o.moq_campaign_id)?.qualification_mode ?? o.purchase_type;
   }
@@ -70,14 +70,14 @@ export function useOptions(product: Product) {
       .filter(Boolean)
       .join(" · ");
   }
-  const failed = [...queries, batches, campaigns].filter((q) => q.isError);
+  const failed = [query, batches, campaigns].filter((q) => q.isError);
   const status = !read ? (
     <p>Offer access unavailable.</p>
   ) : failed.length ? (
     <Button variant="outline" onClick={() => failed.forEach((q) => void q.refetch())}>
       Retry loading purchase options
     </Button>
-  ) : queries.some((q) => q.isPending) ? (
+  ) : query.isLoading ? (
     <p role="status">Loading offers…</p>
   ) : null;
   return { batches: batches.data ?? [], campaigns: campaigns.data ?? [], offers, kind, describe, status };

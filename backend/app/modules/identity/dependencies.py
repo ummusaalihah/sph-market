@@ -38,7 +38,8 @@ async def current_user(
         select(User)
         .options(selectinload(User.role).selectinload(Role.permissions))
         .where(User.id == user_id, User.is_active.is_(True))
-        .with_for_update()
+        # Readers can run together. Account changes still wait for in-flight reads.
+        .with_for_update(read=request.method in {"GET", "HEAD"})
         .execution_options(populate_existing=True)
     )
     user = result.scalar_one_or_none()

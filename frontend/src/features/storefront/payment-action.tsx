@@ -280,7 +280,7 @@ export function OrderCard({
       </div>
       {reviewing && (
         <p className="rounded-lg bg-amber-50 p-3 text-amber-950">
-          We’re checking your payment. Please don’t pay again. Contact support with your order reference if
+          We’re checking your payment. Please don’t pay again. Contact us with your order reference if
           you need help.
         </p>
       )}
@@ -355,7 +355,7 @@ export function OrderCard({
         {o.batch?.estimated_arrival_at && <p>Estimated arrival {wat(o.batch.estimated_arrival_at)}</p>}
       </details>
       {o.status === "awaiting_moq_resolution" && (
-        <p>Group goal missed. Contact support to review refund options.</p>
+        <p>Your group buy fell short. Contact us about your refund options.</p>
       )}
       {o.rollover_available && (
         <Link className="block underline" href="/rollover-consent">
@@ -369,7 +369,7 @@ export function OrderCard({
           target={support.startsWith("https://") ? "_blank" : undefined}
           rel="noopener noreferrer"
         >
-          Contact support
+          Contact us
         </a>
       )}
     </article>

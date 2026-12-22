@@ -110,6 +110,7 @@ async def public_offers(identifier: UUID, session: AsyncSession = Depends(get_db
 @router.get("/admin/offers")
 async def offers(
     variant_id: UUID | None = None,
+    product_id: UUID | None = None,
     purchase_type: str | None = None,
     is_active: bool | None = None,
     limit: int = 20,
@@ -120,6 +121,9 @@ async def offers(
     if limit < 1 or limit > 100 or offset < 0:
         raise HTTPException(422)
     query = select(PurchaseOffer).where(PurchaseOffer.deleted_at.is_(None))
+    query = query.join(ProductVariant, ProductVariant.id == PurchaseOffer.variant_id)
+    if product_id:
+        query = query.where(ProductVariant.product_id == product_id)
     if variant_id:
         query = query.where(PurchaseOffer.variant_id == variant_id)
     if purchase_type:
@@ -130,7 +134,6 @@ async def offers(
     entries = (
         await session.execute(
             query.add_columns(ProductVariant, ProcurementBatch, MoqCampaign)
-            .join(ProductVariant, ProductVariant.id == PurchaseOffer.variant_id)
             .outerjoin(ProcurementBatch, ProcurementBatch.id == PurchaseOffer.batch_id)
             .outerjoin(MoqCampaign, MoqCampaign.id == PurchaseOffer.moq_campaign_id)
             .order_by(PurchaseOffer.created_at, PurchaseOffer.id)

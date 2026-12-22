@@ -37,7 +37,7 @@ it("uses the public contact for editable requests and keeps Login in the footer"
       <Footer />
     </>,
   );
-  const link = await screen.findByRole("link", { name: /Chat with the owner/ });
+  const link = await screen.findByRole("link", { name: /Chat with us on WhatsApp/ });
   const url = new URL(link.getAttribute("href")!);
   expect(url.origin + url.pathname).toBe("https://wa.me/12025550123");
   expect(url.searchParams.get("text")).toContain("Bag & hat");
@@ -102,9 +102,9 @@ it("saves only the edited contact and refreshes custom request links", async () 
   expect(changes).toHaveLength(0);
   fireEvent.change(field, { target: { value: "+12025550124" } });
   fireEvent.click(button);
-  await screen.findByRole("link", { name: /Chat with the owner/ });
+  await screen.findByRole("link", { name: /Chat with us on WhatsApp/ });
   await waitFor(() =>
-    expect(screen.getByRole("link", { name: /Chat with the owner/ }).getAttribute("href")).toContain(
+    expect(screen.getByRole("link", { name: /Chat with us on WhatsApp/ }).getAttribute("href")).toContain(
       "https://wa.me/12025550124?",
     ),
   );

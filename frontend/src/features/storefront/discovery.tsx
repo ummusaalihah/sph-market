@@ -13,7 +13,7 @@ function SupportLinks({ config }: { config?: StoreConfig }) {
     <>
       {bot && (
         <a className="block underline" href={bot} target="_blank" rel="noopener noreferrer">
-          WhatsApp support
+          Message us on WhatsApp
         </a>
       )}
       {config?.support_email && (
@@ -38,9 +38,8 @@ export function CustomRequest({ context = "" }: { context?: string }) {
           rel="noopener noreferrer"
           className="mt-3 inline-block font-bold underline"
           href={url}
-          aria-label="Chat with us on WhatsApp. Chat with the owner about a custom request."
         >
-          Chat with us on WhatsApp ↗
+          Chat with us on WhatsApp <span aria-hidden="true">↗</span>
         </a>
       ) : config.isPending ? (
         <p role="status">Loading WhatsApp contact…</p>
@@ -52,7 +51,7 @@ export function CustomRequest({ context = "" }: { context?: string }) {
         <p>Custom enquiries are currently unavailable.</p>
       )}
       <p className="mt-2 text-sm">
-        The owner confirms sourcing, price and timing personally. An enquiry does not place an order.
+        We’ll check whether we can source it, how much it costs and when it could arrive. Sending us a request doesn’t place an order.
       </p>
     </section>
   );
@@ -71,12 +70,12 @@ const faq = [
   [
     "Shopping",
     "How do group buys qualify?",
-    "Pooled buys combine eligible units. Individual qualification requires one eligible order reaching the target. Smaller eligible orders participate once it qualifies.",
+    "For a pooled group buy, we count everyone’s eligible units together. For an individual target, one eligible order must reach it before we include smaller eligible orders.",
   ],
   [
     "Payments",
     "Can I pay a deposit?",
-    "Stock requires full payment. Checkout shows the minimum and remaining balance for eligible preorders and group buys. Pay for selected orders together and track each balance separately.",
+    "We require full payment for items in stock. At checkout, we show the minimum and remaining balance for eligible preorders and group buys. Pay for selected orders together and track each balance separately.",
   ],
   [
     "Payments",
@@ -86,7 +85,7 @@ const faq = [
   [
     "Collection",
     "Where do I collect?",
-    "Pickup only. Wait for your ready notice, settle the balance and bring your order reference. " +
+    "We offer pickup only. Wait until we confirm your order is ready, pay any balance and bring your order reference. " +
     (pickup ?? ""),
   ],
   [
@@ -97,12 +96,12 @@ const faq = [
   [
     "Support",
     "How do I request a refund?",
-    "Review the refund policy and contact support with your reference. Transfers to another batch require agreement.",
+    "Send us your order reference. We’ll explain your refund options and only move your credit to another batch with your agreement.",
   ],
   [
     "Support",
     "Can I request something else?",
-    "Send an editable enquiry below. Only the owner confirms pricing and availability.",
+    "Tell us what you need on WhatsApp. We’ll check availability and confirm the price.",
   ],
 ];
 export function Questions({ compact = false }: { compact?: boolean }) {
@@ -155,7 +154,7 @@ export function PolicyText({ name }: { name: Policy }) {
   return (
     <article className="space-y-6">
       <p className="rounded-lg bg-[var(--butter)] p-3">
-        {doc.published ? "Effective " + doc.effective : "Review draft · Awaiting owner and legal approval"}
+        {doc.published ? "Effective " + doc.effective : "This policy isn’t in effect yet. Contact us if you have questions."}
       </p>
       {doc.sections.map(([heading, body], i) => (
         <section key={heading} id={name + "-" + i}>

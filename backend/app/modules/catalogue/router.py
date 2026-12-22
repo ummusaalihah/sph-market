@@ -303,53 +303,21 @@ async def public_product(slug: str, session: AsyncSession = Depends(get_db)):
         raise ResourceNotFoundError()
     from app.modules.offers.models import PurchaseOffer
     from app.modules.offers.router import output as offer_output
-    from app.modules.offers.service import eligible
-    from app.modules.procurement.models import MoqCampaign, ProcurementBatch
+    from app.modules.offers.service import terms_available
 
-    active_variants = [variant for variant in product.variants if variant.is_active]
-    offers = (
-        (
-            await session.scalars(
-                select(PurchaseOffer).where(
-                    PurchaseOffer.variant_id.in_(
-                        [variant.id for variant in active_variants]
-                    ),
-                    PurchaseOffer.is_active.is_(True),
-                )
-            )
-        ).all()
-        if active_variants
-        else []
+    rows = await session.execute(
+        product_offer_query(product.id).where(PurchaseOffer.is_active.is_(True))
     )
-    eligible_offers = [offer for offer in offers if await eligible(session, offer)]
-    batch_ids = {offer.batch_id for offer in eligible_offers if offer.batch_id}
-    campaign_ids = {
-        offer.moq_campaign_id for offer in eligible_offers if offer.moq_campaign_id
-    }
-    batches = (
-        {
-            row.id: row
-            for row in (
-                await session.scalars(
-                    select(ProcurementBatch).where(ProcurementBatch.id.in_(batch_ids))
-                )
-            ).all()
-        }
-        if batch_ids
-        else {}
-    )
-    campaigns = (
-        {
-            row.id: row
-            for row in (
-                await session.scalars(
-                    select(MoqCampaign).where(MoqCampaign.id.in_(campaign_ids))
-                )
-            ).all()
-        }
-        if campaign_ids
-        else {}
-    )
+    eligible_offers = []
+    batches = {}
+    campaigns = {}
+    for offer, variant, batch, campaign in rows:
+        if terms_available(offer, variant, batch, campaign):
+            eligible_offers.append(offer)
+            if batch:
+                batches[batch.id] = batch
+            if campaign:
+                campaigns[campaign.id] = campaign
     from app.modules.procurement.service import campaign_progress
 
     progress = {}
@@ -654,30 +622,37 @@ async def edit_product(
     )
 
 
-async def publication_readiness(session: AsyncSession, product: Product) -> dict:
+def product_offer_query(product_id: UUID):
     from app.modules.offers.models import PurchaseOffer
-    from app.modules.offers.service import eligible
+    from app.modules.procurement.models import MoqCampaign, ProcurementBatch
+
+    return (
+        select(PurchaseOffer, ProductVariant, ProcurementBatch, MoqCampaign)
+        .join(ProductVariant, PurchaseOffer.variant_id == ProductVariant.id)
+        .outerjoin(ProcurementBatch, ProcurementBatch.id == PurchaseOffer.batch_id)
+        .outerjoin(MoqCampaign, MoqCampaign.id == PurchaseOffer.moq_campaign_id)
+        .where(
+            ProductVariant.product_id == product_id,
+            PurchaseOffer.deleted_at.is_(None),
+            ProductVariant.is_active.is_(True),
+        )
+    )
+
+
+async def publication_readiness(session: AsyncSession, product: Product) -> dict:
+    from app.modules.offers.service import terms_available
 
     issues: list[str] = []
     if product.category_id:
         category = await session.get(Category, product.category_id)
         if category is None or not category.is_active:
             issues.append("Category must be active")
-    offers = (
-        await session.scalars(
-            select(PurchaseOffer)
-            .join(ProductVariant, PurchaseOffer.variant_id == ProductVariant.id)
-            .where(
-                ProductVariant.product_id == product.id,
-                PurchaseOffer.deleted_at.is_(None),
-                ProductVariant.is_active.is_(True),
-            )
-        )
-    ).all()
-    eligible_count = 0
-    for offer in offers:
-        if offer.is_active and await eligible(session, offer):
-            eligible_count += 1
+    rows = (await session.execute(product_offer_query(product.id))).all()
+    offers = [row[0] for row in rows]
+    eligible_count = sum(
+        offer.is_active and terms_available(offer, variant, batch, campaign)
+        for offer, variant, batch, campaign in rows
+    )
     if not eligible_count:
         if not offers:
             issues.append("Add a purchase option to an active variant.")

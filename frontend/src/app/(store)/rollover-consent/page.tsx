@@ -188,8 +188,7 @@ export default function RolloverConsentPage() {
             </>
           ) : (
             <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-              This proposal needs an updated financial statement before it can be accepted. Please contact
-              support.
+              Contact us for an updated statement before you accept this proposal.
             </p>
           )}
           {proposal.offered_terms_snapshot.items?.length ? (
